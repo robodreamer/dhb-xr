@@ -10,11 +10,8 @@ recursive-include examples *.py
 recursive-exclude docs *
 recursive-exclude notebooks *
 recursive-exclude tests *
-recursive-exclude _workspace *
-recursive-exclude manuscript *
 recursive-exclude vendor *
 recursive-exclude results *
-recursive-exclude agent_plans_docs *
 recursive-exclude .github *
 recursive-exclude .claude *
 recursive-exclude .codex *
