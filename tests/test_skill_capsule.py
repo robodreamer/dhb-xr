@@ -17,6 +17,12 @@ from dhb_xr.primitives import (
     ScheduledEndEffectorAction,
     SparseMotionCompletionRequest,
 )
+from dhb_xr.primitives.skill_capsule import (
+    LEGACY_DESCRIPTOR_METHOD,
+    TRAJECTORY_FRAME_DESCRIPTOR_METHOD,
+    MultiscaleDhbDescriptor,
+    build_multiscale_dhb_descriptor,
+)
 from dhb_xr.primitives.sources import PrimitiveRequest
 
 
@@ -184,3 +190,50 @@ def test_sparse_completion_request_exactly_attributes_anchor_relations():
             ("different",),
             "mujoco_world",
         )
+
+
+def _window_path(samples: int = 33, rotation=None, translation=None) -> MotionPath:
+    phase = np.linspace(0.0, 1.0, samples)
+    positions = np.column_stack(
+        [0.2 * np.sin(np.pi * phase), 0.1 * np.sin(2 * np.pi * phase), 0.15 * phase]
+    )
+    quaternions = np.stack(
+        [geom.axis_angle_to_quat([0.3 * v, -0.2 * np.sin(np.pi * v), 0.4 * v**2]) for v in phase]
+    )
+    if rotation is not None:
+        positions = positions @ rotation.T + translation
+        quaternions = np.stack(
+            [geom.rot_to_quat(rotation @ geom.quat_to_rot(q)) for q in quaternions]
+        )
+    return MotionPath(positions, quaternions, phase, "world")
+
+
+def test_descriptor_windows_are_invariant_to_path_rotation_by_default():
+    rotation = geom.axis_angle_to_rot([0.9, -1.4, 0.6])
+    translation = np.array([0.3, -0.2, 0.5])
+    reference = build_multiscale_dhb_descriptor(_window_path(), scales=(8, 16))
+    moved = build_multiscale_dhb_descriptor(
+        _window_path(rotation=rotation, translation=translation), scales=(8, 16)
+    )
+    assert reference.method == TRAJECTORY_FRAME_DESCRIPTOR_METHOD
+    for first, second in zip(reference.windows, moved.windows, strict=True):
+        assert first.invariants.shape == (first.scale_samples, 8)
+        np.testing.assert_allclose(first.invariants, second.invariants, atol=1e-6)
+
+
+def test_descriptor_legacy_default_frames_opt_in():
+    descriptor = build_multiscale_dhb_descriptor(
+        _window_path(), scales=(8,), use_default_initial_frames=True
+    )
+    assert descriptor.method == LEGACY_DESCRIPTOR_METHOD
+    for window in descriptor.windows:
+        assert window.invariants.shape == (window.scale_samples + 2, 8)
+
+
+def test_descriptor_payload_without_method_is_labelled_legacy():
+    descriptor = build_multiscale_dhb_descriptor(_window_path(), scales=(8,))
+    payload = descriptor.to_dict()
+    assert payload["method"] == TRAJECTORY_FRAME_DESCRIPTOR_METHOD
+    assert MultiscaleDhbDescriptor.from_dict(payload).method == TRAJECTORY_FRAME_DESCRIPTOR_METHOD
+    payload.pop("method")
+    assert MultiscaleDhbDescriptor.from_dict(payload).method == LEGACY_DESCRIPTOR_METHOD

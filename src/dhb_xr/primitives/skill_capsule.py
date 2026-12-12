@@ -86,6 +86,13 @@ class CapsuleRelation:
         )
 
 
+# Descriptor ``method`` labels. The legacy label marks windows encoded with
+# default (identity-axis) initial frames; the trajectory-frame label marks
+# windows encoded with ``use_default_initial_frames=False``.
+LEGACY_DESCRIPTOR_METHOD = "double_reflection_position"
+TRAJECTORY_FRAME_DESCRIPTOR_METHOD = "double_reflection_position_trajectory_frame"
+
+
 @dataclass(frozen=True)
 class DhbDescriptorWindow:
     """DHB-DR descriptor over one declared phase interval."""
@@ -136,7 +143,7 @@ class MultiscaleDhbDescriptor:
 
     windows: tuple[DhbDescriptorWindow, ...]
     frame_id: str
-    method: str = "double_reflection_position"
+    method: str = TRAJECTORY_FRAME_DESCRIPTOR_METHOD
 
     def __post_init__(self) -> None:
         windows = tuple(self.windows)
@@ -166,7 +173,8 @@ class MultiscaleDhbDescriptor:
                 DhbDescriptorWindow.from_dict(item) for item in payload["windows"]
             ),
             frame_id=str(payload["frame_id"]),
-            method=str(payload.get("method", "double_reflection_position")),
+            # Payloads without a method label predate trajectory-relative frames.
+            method=str(payload.get("method", LEGACY_DESCRIPTOR_METHOD)),
         )
 
 
@@ -430,8 +438,15 @@ def build_multiscale_dhb_descriptor(
     *,
     scales: tuple[int, ...] = (8, 16, 32),
     stride_fraction: float = 0.5,
+    use_default_initial_frames: bool = False,
 ) -> MultiscaleDhbDescriptor:
-    """Encode overlapping local windows plus a mandatory whole-path level."""
+    """Encode overlapping local windows plus a mandatory whole-path level.
+
+    Each window is encoded with trajectory-relative initial frames by default, so
+    a window's invariants do not depend on its orientation in ``motion.frame_id``.
+    ``use_default_initial_frames=True`` reproduces the legacy identity-axis
+    encoding and keeps the legacy ``method`` label.
+    """
 
     if not 0.0 < float(stride_fraction) <= 1.0:
         raise PrimitiveContractError("descriptor stride_fraction must lie in (0, 1]")
@@ -451,7 +466,7 @@ def build_multiscale_dhb_descriptor(
                 motion.positions[start:stop],
                 motion.quaternions_wxyz[start:stop],
                 method=EncodingMethod.POSITION,
-                use_default_initial_frames=True,
+                use_default_initial_frames=use_default_initial_frames,
                 dhb_method=DHBMethod.DOUBLE_REFLECTION,
                 robust_mode=True,
             )
@@ -470,7 +485,15 @@ def build_multiscale_dhb_descriptor(
                     invariants,
                 )
             )
-    return MultiscaleDhbDescriptor(tuple(windows), frame_id=motion.frame_id)
+    return MultiscaleDhbDescriptor(
+        tuple(windows),
+        frame_id=motion.frame_id,
+        method=(
+            LEGACY_DESCRIPTOR_METHOD
+            if use_default_initial_frames
+            else TRAJECTORY_FRAME_DESCRIPTOR_METHOD
+        ),
+    )
 
 
 def _json_mapping(value: Mapping[str, Any], field_name: str) -> dict[str, Any]:

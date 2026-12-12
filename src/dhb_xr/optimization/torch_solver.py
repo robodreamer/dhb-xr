@@ -20,12 +20,25 @@ class BatchedTrajectoryOptimizer:
     """
     Optimize invariants so decoded trajectory matches goal pose(s).
     Uses scipy.optimize; device is ignored (numpy backend).
+
+    The demo is encoded with trajectory-relative initial frames by default
+    (``use_default_initial_frames=False``). Its natural linear frame is carried to
+    each ``init_pose`` by the rotation between the demo's first orientation and
+    the init orientation, so adaptation does not depend on the demo's world
+    orientation. ``use_default_initial_frames=True`` restores the legacy
+    identity-axis encoding and decode.
     """
 
-    def __init__(self, device: str = "cpu", dhb_method: str = "double_reflection"):
+    def __init__(
+        self,
+        device: str = "cpu",
+        dhb_method: str = "double_reflection",
+        use_default_initial_frames: bool = False,
+    ):
         self.device = device
         self.dhb_method = DHBMethod.DOUBLE_REFLECTION if dhb_method == "double_reflection" else DHBMethod.ORIGINAL
         self.k = 4 if self.dhb_method == DHBMethod.DOUBLE_REFLECTION else 3
+        self.use_default_initial_frames = bool(use_default_initial_frames)
 
     def optimize(
         self,
@@ -40,10 +53,18 @@ class BatchedTrajectoryOptimizer:
         For each batch item: optimize U so decode(U, init_pose) ends at goal_pose.
         Returns (adapted_positions, adapted_quaternions) (B, N', 3), (B, N', 4).
         """
+        legacy = self.use_default_initial_frames
+        demo_quaternions = np.asarray(demo_quaternions, dtype=np.float64)
         out = encode_dhb_dr(
-            demo_positions, demo_quaternions,
-            method=EncodingMethod.POSITION, use_default_initial_frames=True, dhb_method=self.dhb_method,
+            demo_positions,
+            demo_quaternions,
+            method=EncodingMethod.POSITION,
+            use_default_initial_frames=legacy,
+            dhb_method=self.dhb_method,
         )
+        demo_linear_frame = out["linear_frame_initial"][:3, :3]
+        angular_frame = out["angular_frame_initial"][:3, :3]
+        demo_start_rot = geom.quat_to_rot(demo_quaternions[0])
         U_demo = np.concatenate([
             out["linear_motion_invariants"],
             out["angular_motion_invariants"],
@@ -57,13 +78,29 @@ class BatchedTrajectoryOptimizer:
             init_quat = np.asarray(init_poses[b]["quaternion"]).reshape(4)
             goal_pos = np.asarray(goal_poses[b]["position"]).reshape(3)
             goal_quat = np.asarray(goal_poses[b]["quaternion"]).reshape(4)
+            if legacy:
+                frame_kwargs = {}
+            else:
+                # Carry the demo's natural linear frame to the new start orientation.
+                # The angular frame is built from body-frame rotation increments and
+                # is already independent of the world orientation.
+                align = geom.quat_to_rot(init_quat) @ demo_start_rot.T
+                frame_kwargs = {
+                    "initial_linear_frame": align @ demo_linear_frame,
+                    "initial_angular_frame": angular_frame,
+                }
 
             def loss(u_flat):
                 U = u_flat.reshape(n_inv, total_dim)
                 lin, ang = U[:, : self.k], U[:, self.k :]
                 decoded = decode_dhb_dr(
-                    lin, ang, {"position": init_pos, "quaternion": init_quat},
-                    method=EncodingMethod.POSITION, dhb_method=self.dhb_method, drop_padded=True,
+                    lin,
+                    ang,
+                    {"position": init_pos, "quaternion": init_quat},
+                    method=EncodingMethod.POSITION,
+                    dhb_method=self.dhb_method,
+                    drop_padded=legacy,
+                    **frame_kwargs,
                 )
                 pos = decoded["positions"]
                 quat = decoded["quaternions"]
@@ -77,8 +114,13 @@ class BatchedTrajectoryOptimizer:
             U_opt = res.x.reshape(n_inv, total_dim)
             lin, ang = U_opt[:, : self.k], U_opt[:, self.k :]
             decoded = decode_dhb_dr(
-                lin, ang, {"position": init_pos, "quaternion": init_quat},
-                method=EncodingMethod.POSITION, dhb_method=self.dhb_method, drop_padded=True,
+                lin,
+                ang,
+                {"position": init_pos, "quaternion": init_quat},
+                method=EncodingMethod.POSITION,
+                dhb_method=self.dhb_method,
+                drop_padded=legacy,
+                **frame_kwargs,
             )
             pos_list.append(decoded["positions"])
             quat_list.append(decoded["quaternions"])

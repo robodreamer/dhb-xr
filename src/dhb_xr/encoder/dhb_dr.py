@@ -206,6 +206,18 @@ def _compute_invariants_original(
     return np.array([m, a1, a2])
 
 
+def _orthogonal_default_axis(
+    frame_x: np.ndarray, preferred: np.ndarray, alternate: np.ndarray
+) -> np.ndarray:
+    """Return `preferred` made orthogonal to `frame_x` (unchanged if it already is)."""
+    for candidate in (preferred, alternate):
+        y = candidate - np.dot(candidate, frame_x) * frame_x
+        n = np.linalg.norm(y)
+        if n > 1e-6:
+            return y / n
+    return preferred.copy()
+
+
 def _compute_initial_frames(
     position_diff: np.ndarray,
     rotation_diff: np.ndarray,
@@ -241,7 +253,10 @@ def _compute_initial_frames(
 
         ax = _compute_frame_axis_x(rotation_diff[0], x_axis)
         ax2 = _compute_frame_axis_x(rotation_diff[1], ax)
-        ay = _compute_frame_axis_y(ax, ax2, y_axis)
+        # When the first two rotation increments share an axis, the cross product
+        # is undefined and the fallback must still be orthogonal to ax, otherwise
+        # the initial angular frame is not a rotation and cannot be decoded.
+        ay = _compute_frame_axis_y(ax, ax2, _orthogonal_default_axis(ax, y_axis, z_axis))
         az = _compute_frame_axis_z(ax, ay, z_axis)
         angular_frame_initial[:3, :3] = np.vstack((ax, ay, az)).T
 

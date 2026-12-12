@@ -273,7 +273,10 @@ or robot checks it has passed or failed.
 `PrimitiveMemory` stores the raw typed candidate, DHB-DR geometry, interaction
 signature, source convention, license, source details, and complete test
 history. Retrieval filters interaction semantics before ranking geometric
-similarity.
+similarity. Motions are encoded with trajectory-relative initial frames by
+default, so geometric ranking does not depend on the world orientation of a
+demonstration; `PrimitiveMemory(use_default_initial_frames=True)` restores the
+legacy identity-axis encoding.
 
 ```python
 from dhb_xr.primitives import (

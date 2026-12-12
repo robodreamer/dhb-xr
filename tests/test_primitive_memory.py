@@ -1,8 +1,12 @@
 """Tests for evidence-preserving primitive memory and demonstration boundaries."""
 
+import json
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
+from dhb_xr.core import geometry as geom
 from dhb_xr.primitives import (
     ActionTiming,
     ContactMode,
@@ -157,3 +161,102 @@ def test_memory_rejects_duplicate_entry_ids():
     memory.add(_candidate(EndEffectorCommandType.OPEN), entry_id="duplicate")
     with pytest.raises(PrimitiveContractError, match="already exists"):
         memory.add(_candidate(EndEffectorCommandType.OPEN), entry_id="duplicate")
+
+
+# --- Trajectory-relative initial frames (default) ---------------------------
+
+
+def _shape_family(n=50):
+    """Five distinct synthetic shapes with orientation turning about a changing axis."""
+    s = np.linspace(0.0, 1.0, n)
+    paths = {
+        "line": np.column_stack([s, 0.02 * np.sin(3 * s), 0.01 * s**2]),
+        "arc": np.column_stack([0.3 * np.cos(np.pi * s), 0.3 * np.sin(np.pi * s), 0.05 * s]),
+        "circle": np.column_stack(
+            [0.25 * np.cos(2 * np.pi * s), 0.25 * np.sin(2 * np.pi * s), 0.01 * s]
+        ),
+        "figure8": np.column_stack(
+            [0.3 * np.sin(2 * np.pi * s), 0.15 * np.sin(4 * np.pi * s), 0.05 * s]
+        ),
+        "helix": np.column_stack(
+            [0.2 * np.cos(4 * np.pi * s), 0.2 * np.sin(4 * np.pi * s), 0.3 * s]
+        ),
+    }
+    quats = np.array(
+        [geom.axis_angle_to_quat([0.4 * np.sin(3 * v), -0.3 * v, 0.6 * v**2]) for v in s]
+    )
+    return {name: (positions, quats) for name, positions in paths.items()}
+
+
+def _random_se3(rng):
+    axis = rng.standard_normal(3)
+    axis /= np.linalg.norm(axis)
+    return geom.axis_angle_to_rot(axis * rng.uniform(0.1, np.pi)), rng.standard_normal(3) * 0.5
+
+
+def _transform(positions, quats, rotation, translation):
+    moved_positions = positions @ rotation.T + translation
+    moved_quats = np.array([geom.rot_to_quat(rotation @ geom.quat_to_rot(q)) for q in quats])
+    return moved_positions, moved_quats
+
+
+def _motion_candidate(name, positions, quats):
+    base = _candidate(EndEffectorCommandType.RELEASE)
+    t = np.linspace(0.0, 1.0, len(positions))
+    return replace(base, primitive_id=name, motion=MotionPath(positions, quats, t))
+
+
+def test_memory_defaults_to_trajectory_relative_frames():
+    memory = PrimitiveMemory()
+    assert memory.use_default_initial_frames is False
+    record = memory.add(_candidate(EndEffectorCommandType.RELEASE), entry_id="release")
+    assert record.invariants.shape == (20, 8)
+
+    legacy = PrimitiveMemory(use_default_initial_frames=True)
+    legacy_record = legacy.add(_candidate(EndEffectorCommandType.RELEASE), entry_id="release")
+    assert legacy_record.invariants.shape == (22, 8)
+
+
+def test_memory_retrieval_rank_is_invariant_to_random_world_transforms():
+    rng = np.random.default_rng(5)
+    shapes = _shape_family()
+    memory = PrimitiveMemory()
+    for name, (positions, quats) in shapes.items():
+        memory.add(_motion_candidate(name, positions, quats), entry_id=name)
+    for _ in range(10):
+        rotation, translation = _random_se3(rng)
+        for name, (positions, quats) in shapes.items():
+            reference = [
+                match.record.entry_id
+                for match in memory.retrieve(_motion_candidate("q", positions, quats), k=5)
+            ]
+            moved = _transform(positions, quats, rotation, translation)
+            ranked = [
+                match.record.entry_id
+                for match in memory.retrieve(_motion_candidate("q", *moved), k=5)
+            ]
+            assert ranked[0] == name
+            assert ranked == reference
+
+
+def test_memory_save_load_preserves_encoding_mode(tmp_path):
+    for flag in (False, True):
+        memory = PrimitiveMemory(use_default_initial_frames=flag)
+        memory.add(_candidate(EndEffectorCommandType.RELEASE), entry_id="release")
+        path = tmp_path / f"memory-{flag}.json"
+        memory.save(path)
+        assert PrimitiveMemory.load(path).use_default_initial_frames is flag
+
+
+def test_memory_without_encoding_mode_loads_as_legacy_default_frames(tmp_path):
+    memory = PrimitiveMemory(use_default_initial_frames=True)
+    memory.add(_candidate(EndEffectorCommandType.RELEASE), entry_id="release")
+    path = tmp_path / "legacy-memory.json"
+    memory.save(path)
+    payload = json.loads(path.read_text())
+    payload.pop("use_default_initial_frames")
+    path.write_text(json.dumps(payload))
+    restored = PrimitiveMemory.load(path)
+    assert restored.use_default_initial_frames is True
+    match = restored.retrieve(_candidate(EndEffectorCommandType.RELEASE), k=1)[0]
+    assert match.geometric_distance < 1e-9

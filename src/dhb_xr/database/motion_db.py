@@ -20,10 +20,22 @@ class MotionDatabase:
     Store trajectories as invariants; optional FAISS index for fast retrieval.
     add(trajectory, metadata) -> encode and store
     retrieve(query_trajectory, k) -> top-k similar (by L2 on invariants or DTW).
+
+    By default trajectories are encoded with trajectory-relative initial frames
+    (``use_default_initial_frames=False``), so every stored invariant, including
+    the first linear row, is unchanged by a rigid world transform of the
+    trajectory. Pass ``use_default_initial_frames=True`` to reproduce the legacy
+    identity-axis encoding (which leaks world orientation into the invariants).
     """
 
-    def __init__(self, dhb_method: str = "double_reflection", use_faiss: bool = False):
+    def __init__(
+        self,
+        dhb_method: str = "double_reflection",
+        use_faiss: bool = False,
+        use_default_initial_frames: bool = False,
+    ):
         self.dhb_method = DHBMethod.DOUBLE_REFLECTION if dhb_method == "double_reflection" else DHBMethod.ORIGINAL
+        self.use_default_initial_frames = bool(use_default_initial_frames)
         self.k_inv = 4 if self.dhb_method == DHBMethod.DOUBLE_REFLECTION else 3
         self.invariants_list: List[np.ndarray] = []
         self.metadata_list: List[Dict[str, Any]] = []
@@ -37,14 +49,7 @@ class MotionDatabase:
         quaternions: np.ndarray,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
-        out = encode_dhb_dr(
-            positions, quaternions,
-            method=EncodingMethod.POSITION, use_default_initial_frames=True, dhb_method=self.dhb_method,
-        )
-        U = np.concatenate([
-            out["linear_motion_invariants"],
-            out["angular_motion_invariants"],
-        ], axis=1)
+        U = self._encode(positions, quaternions)
         self.invariants_list.append(U.astype(np.float32))
         self.metadata_list.append(metadata or {})
         if self.use_faiss and U.size > 0:
@@ -56,6 +61,22 @@ class MotionDatabase:
             if emb.shape[1] == self.embedding_dim:
                 self.index.add(emb)
 
+    def _encode(self, positions: np.ndarray, quaternions: np.ndarray) -> np.ndarray:
+        out = encode_dhb_dr(
+            positions,
+            quaternions,
+            method=EncodingMethod.POSITION,
+            use_default_initial_frames=self.use_default_initial_frames,
+            dhb_method=self.dhb_method,
+        )
+        return np.concatenate(
+            [
+                out["linear_motion_invariants"],
+                out["angular_motion_invariants"],
+            ],
+            axis=1,
+        )
+
     def retrieve(
         self,
         query_positions: np.ndarray,
@@ -63,14 +84,7 @@ class MotionDatabase:
         k: int = 10,
         use_dtw: bool = False,
     ) -> List[tuple]:
-        out = encode_dhb_dr(
-            query_positions, query_quaternions,
-            method=EncodingMethod.POSITION, use_default_initial_frames=True, dhb_method=self.dhb_method,
-        )
-        U_q = np.concatenate([
-            out["linear_motion_invariants"],
-            out["angular_motion_invariants"],
-        ], axis=1)
+        U_q = self._encode(query_positions, query_quaternions)
         if use_dtw:
             dists = [soft_dtw_distance(U_q, U) for U in self.invariants_list]
             idx = np.argsort(dists)[:k]
@@ -100,6 +114,7 @@ class MotionDatabase:
         np.savez(path + ".npz", **arrs)
         meta = {
             "dhb_method": "double_reflection" if self.dhb_method == DHBMethod.DOUBLE_REFLECTION else "original",
+            "use_default_initial_frames": self.use_default_initial_frames,
             "metadata_list": self.metadata_list,
         }
         with open(path + ".json", "w") as f:
@@ -110,7 +125,13 @@ class MotionDatabase:
         """Load a database from ``<path>.npz`` and ``<path>.json``."""
         with open(path + ".json", "r") as f:
             meta = json.load(f)
-        db = cls(dhb_method=meta["dhb_method"], use_faiss=False)
+        # Files written before the encoding mode was persisted were always encoded
+        # with default (identity-axis) initial frames; keep queries consistent.
+        db = cls(
+            dhb_method=meta["dhb_method"],
+            use_faiss=False,
+            use_default_initial_frames=meta.get("use_default_initial_frames", True),
+        )
         db.metadata_list = meta["metadata_list"]
         data = np.load(path + ".npz")
         n = len(db.metadata_list)

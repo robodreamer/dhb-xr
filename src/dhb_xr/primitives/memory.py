@@ -153,10 +153,17 @@ class PrimitiveMemoryMatch:
 
 
 class PrimitiveMemory:
-    """Small canonical memory with semantic filtering before geometric ranking."""
+    """Small canonical memory with semantic filtering before geometric ranking.
 
-    def __init__(self) -> None:
+    Motions are encoded with trajectory-relative initial frames by default
+    (``use_default_initial_frames=False``) so geometric ranking does not depend
+    on the world orientation of a demonstration. Pass
+    ``use_default_initial_frames=True`` for the legacy identity-axis encoding.
+    """
+
+    def __init__(self, *, use_default_initial_frames: bool = False) -> None:
         self._records: dict[str, PrimitiveMemoryRecord] = {}
+        self.use_default_initial_frames = bool(use_default_initial_frames)
 
     def __len__(self) -> int:
         return len(self._records)
@@ -181,7 +188,9 @@ class PrimitiveMemory:
         record = PrimitiveMemoryRecord(
             entry_id=resolved_id,
             candidate=candidate,
-            invariants=_candidate_invariants(candidate),
+            invariants=_candidate_invariants(
+                candidate, use_default_initial_frames=self.use_default_initial_frames
+            ),
             interaction_signature=_interaction_signature(candidate),
             source_uri=source_uri,
             source_action_convention=source_action_convention,
@@ -234,7 +243,9 @@ class PrimitiveMemory:
             if isinstance(minimum_evidence, EvidenceLevel)
             else EvidenceLevel(minimum_evidence)
         )
-        query_invariants = _candidate_invariants(query)
+        query_invariants = _candidate_invariants(
+            query, use_default_initial_frames=self.use_default_initial_frames
+        )
         query_signature = _interaction_signature(query)
         matches = []
         for record in self._records.values():
@@ -265,6 +276,7 @@ class PrimitiveMemory:
         destination = Path(path)
         payload = {
             "schema_version": MEMORY_SCHEMA_VERSION,
+            "use_default_initial_frames": self.use_default_initial_frames,
             "records": [record.to_dict() for record in self.records],
         }
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -279,7 +291,11 @@ class PrimitiveMemory:
             raise PrimitiveContractError(
                 f"unsupported primitive memory schema {payload.get('schema_version')!r}"
             )
-        memory = cls()
+        # Memories saved before the encoding mode was persisted used default
+        # (identity-axis) initial frames; keep later queries consistent with them.
+        memory = cls(
+            use_default_initial_frames=bool(payload.get("use_default_initial_frames", True))
+        )
         for item in payload.get("records", ()):
             record = PrimitiveMemoryRecord.from_dict(item)
             if record.entry_id in memory._records:
@@ -288,14 +304,16 @@ class PrimitiveMemory:
         return memory
 
 
-def _candidate_invariants(candidate: PrimitiveCandidate) -> Optional[np.ndarray]:
+def _candidate_invariants(
+    candidate: PrimitiveCandidate, *, use_default_initial_frames: bool = False
+) -> Optional[np.ndarray]:
     if candidate.motion is None:
         return None
     encoded = encode_dhb_dr(
         candidate.motion.positions,
         candidate.motion.quaternions_wxyz,
         method=EncodingMethod.POSITION.value,
-        use_default_initial_frames=True,
+        use_default_initial_frames=use_default_initial_frames,
         dhb_method=DHBMethod.DOUBLE_REFLECTION,
         robust_mode=True,
     )

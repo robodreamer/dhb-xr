@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `MotionDatabase`, `PrimitiveMemory`, `build_multiscale_dhb_descriptor`
+  (and so `ObjectCentricSkillCapsule` descriptors), and
+  `BatchedTrajectoryOptimizer` now encode with trajectory-relative initial
+  frames (`use_default_initial_frames=False`) by default, so every DHB-DR
+  invariant, including the first linear row, is unchanged by a rigid world
+  transform and retrieval rank no longer depends on world orientation. Each
+  accepts `use_default_initial_frames=True` to restore the legacy
+  identity-axis encoding. Saved databases and memories record the mode; files
+  saved without it load in legacy mode so queries stay consistent with stored
+  invariants. Descriptors carry a new `method` label
+  (`double_reflection_position_trajectory_frame`); the legacy label is kept
+  for opt-in and unlabeled payloads. Invariant rows per trajectory drop from
+  N + 2 to N in the default mode.
+
+### Fixed
+- The trajectory-relative initial angular frame is now orthonormal when the
+  first two rotation increments share an axis that is not orthogonal to the
+  world y axis; previously such frames could not be passed back to the decoder.
+
 ## [0.5.0] - 2026-08-09
 
 ### Added

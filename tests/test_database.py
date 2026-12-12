@@ -6,6 +6,7 @@ import tempfile
 
 import numpy as np
 import pytest
+from dhb_xr.core import geometry as geom
 from dhb_xr.database.motion_db import MotionDatabase, HAS_FAISS
 from dhb_xr.database.similarity import invariant_distance, soft_dtw_distance
 
@@ -170,3 +171,98 @@ def test_invariant_distance_equal_lengths_unchanged():
     # Should match the manual L2 computation
     expected = float(np.sqrt(np.sum((U - V) ** 2)))
     assert dist == pytest.approx(expected, rel=1e-10)
+
+
+# --- Trajectory-relative initial frames (default) ---------------------------
+
+
+def _shape_family(n=50):
+    """Five distinct synthetic shapes with orientation turning about a changing axis."""
+    s = np.linspace(0.0, 1.0, n)
+    paths = {
+        "line": np.column_stack([s, 0.02 * np.sin(3 * s), 0.01 * s**2]),
+        "arc": np.column_stack([0.3 * np.cos(np.pi * s), 0.3 * np.sin(np.pi * s), 0.05 * s]),
+        "circle": np.column_stack(
+            [0.25 * np.cos(2 * np.pi * s), 0.25 * np.sin(2 * np.pi * s), 0.01 * s]
+        ),
+        "figure8": np.column_stack(
+            [0.3 * np.sin(2 * np.pi * s), 0.15 * np.sin(4 * np.pi * s), 0.05 * s]
+        ),
+        "helix": np.column_stack(
+            [0.2 * np.cos(4 * np.pi * s), 0.2 * np.sin(4 * np.pi * s), 0.3 * s]
+        ),
+    }
+    quats = np.array(
+        [geom.axis_angle_to_quat([0.4 * np.sin(3 * v), -0.3 * v, 0.6 * v**2]) for v in s]
+    )
+    return {name: (positions, quats) for name, positions in paths.items()}
+
+
+def _random_se3(rng):
+    axis = rng.standard_normal(3)
+    axis /= np.linalg.norm(axis)
+    return geom.axis_angle_to_rot(axis * rng.uniform(0.1, np.pi)), rng.standard_normal(3) * 0.5
+
+
+def _transform(positions, quats, rotation, translation):
+    moved_positions = positions @ rotation.T + translation
+    moved_quats = np.array([geom.rot_to_quat(rotation @ geom.quat_to_rot(q)) for q in quats])
+    return moved_positions, moved_quats
+
+
+def test_default_encoding_uses_trajectory_relative_frames():
+    positions, quats = _make_trajectory(30, seed=1)
+    db = MotionDatabase(use_faiss=False)
+    assert db.use_default_initial_frames is False
+    db.add(positions, quats)
+    assert db.invariants_list[0].shape == (30, 8)
+
+    legacy = MotionDatabase(use_faiss=False, use_default_initial_frames=True)
+    legacy.add(positions, quats)
+    # Legacy identity-axis encoding pads two leading rows.
+    assert legacy.invariants_list[0].shape == (32, 8)
+
+
+def test_retrieval_rank_is_invariant_to_random_world_transforms():
+    rng = np.random.default_rng(42)
+    shapes = _shape_family()
+    db = MotionDatabase(use_faiss=False)
+    for name, (positions, quats) in shapes.items():
+        db.add(positions, quats, metadata={"id": name})
+    for _ in range(10):
+        rotation, translation = _random_se3(rng)
+        for name, (positions, quats) in shapes.items():
+            reference = [meta["id"] for _, meta, _ in db.retrieve(positions, quats, k=5)]
+            moved = _transform(positions, quats, rotation, translation)
+            ranked = [meta["id"] for _, meta, _ in db.retrieve(*moved, k=5)]
+            assert ranked[0] == name
+            assert ranked == reference
+
+
+def test_save_load_preserves_encoding_mode():
+    for flag in (False, True):
+        db = MotionDatabase(use_faiss=False, use_default_initial_frames=flag)
+        db.add(*_make_trajectory(30, seed=5), metadata={"id": 0})
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "db")
+            db.save(path)
+            restored = MotionDatabase.load(path)
+        assert restored.use_default_initial_frames is flag
+
+
+def test_load_without_encoding_mode_assumes_legacy_default_frames():
+    """Databases saved before the mode was persisted were encoded with default frames."""
+    db = MotionDatabase(use_faiss=False, use_default_initial_frames=True)
+    db.add(*_make_trajectory(30, seed=6), metadata={"id": 0})
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = os.path.join(tmpdir, "legacy_db")
+        db.save(path)
+        with open(path + ".json") as f:
+            meta = json.load(f)
+        meta.pop("use_default_initial_frames")
+        with open(path + ".json", "w") as f:
+            json.dump(meta, f)
+        restored = MotionDatabase.load(path)
+    assert restored.use_default_initial_frames is True
+    results = restored.retrieve(*_make_trajectory(30, seed=6), k=1)
+    assert results[0][2] < 1e-6
