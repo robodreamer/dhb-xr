@@ -11,6 +11,12 @@ Progress variables:
   - hybrid:      σ_{i+1} = σ_i + α||Δp_i|| + (1-α)||Δr_i||, α in [0,1]
 
 Uniform knots σ_k = k * Σ/(M-1), then interpolate poses at σ_k (position spline, quat SLERP).
+
+Noisy demonstrations: pass ``savgol_window=`` (opt-in) to smooth positions and
+orientations with Savitzky-Golay before the progress variable is measured, so
+arc length is taken on the smoothed curve instead of the noise-inflated raw
+polyline. With ``encode_dhb_dr_ti``, ``initial_frame_method="svd"`` (forwarded to
+``encode_dhb_dr``) additionally fixes the initial roll gauge from a window SVD.
 """
 
 from __future__ import annotations
@@ -137,6 +143,20 @@ def resample_by_progress(
     return pos_resample, quat_resample
 
 
+def _maybe_savgol(
+    positions: np.ndarray,
+    quaternions: np.ndarray,
+    savgol_window: Optional[int],
+    savgol_order: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Apply opt-in Savitzky-Golay smoothing before progress reparameterization."""
+    if savgol_window is None:
+        return positions, quaternions
+    from dhb_xr.preprocessing.trajectory_cleaner import savgol_smooth_trajectory
+
+    return savgol_smooth_trajectory(positions, quaternions, savgol_window, savgol_order)
+
+
 def encode_dhb_dr_ti(
     positions: np.ndarray,
     quaternions: np.ndarray,
@@ -148,16 +168,26 @@ def encode_dhb_dr_ti(
     init_pose: Optional[Dict[str, np.ndarray]] = None,
     dhb_method: DHBMethod = DHBMethod.DOUBLE_REFLECTION,
     min_step: float = _MIN_STEP,
+    savgol_window: Optional[int] = None,
+    savgol_order: int = 3,
     **encode_kw,
 ) -> Dict[str, Any]:
     """
     Time-invariant encode: reparameterize by progress to M samples, then DHB-DR encode.
+
+    savgol_window: optional odd Savitzky-Golay window (in raw samples). When set,
+        poses are smoothed (positions per coordinate, orientations on SO(3)) before
+        the progress variable is computed. Default None keeps the previous behavior.
+    savgol_order: Savitzky-Golay polynomial order (used only with savgol_window).
+    Extra keyword arguments (for example ``initial_frame_method="svd"`` with
+    ``use_default_initial_frames=False``) are forwarded to ``encode_dhb_dr``.
 
     Returns same structure as encode_dhb_dr (linear_motion_invariants, angular_motion_invariants,
     initial_pose, ...).
     """
     from dhb_xr.encoder.dhb_dr import encode_dhb_dr
 
+    positions, quaternions = _maybe_savgol(positions, quaternions, savgol_window, savgol_order)
     pos_m, quat_m = resample_by_progress(
         positions, quaternions, M,
         progress_kind=progress_kind, alpha=alpha, min_step=min_step,
@@ -182,15 +212,21 @@ def encode_dhb_qr_ti(
     use_default_initial_frames: bool = True,
     init_pose: Optional[Dict[str, np.ndarray]] = None,
     min_step: float = _MIN_STEP,
+    savgol_window: Optional[int] = None,
+    savgol_order: int = 3,
     **encode_kw,
 ) -> Dict[str, Any]:
     """
     Time-invariant encode: reparameterize by progress to M samples, then DHB-QR encode.
 
+    savgol_window / savgol_order: optional Savitzky-Golay pre-smoothing, as in
+    ``encode_dhb_dr_ti`` (default None keeps the previous behavior).
+
     Returns same structure as encode_dhb_qr.
     """
     from dhb_xr.encoder.dhb_qr import encode_dhb_qr
 
+    positions, quaternions = _maybe_savgol(positions, quaternions, savgol_window, savgol_order)
     pos_m, quat_m = resample_by_progress(
         positions, quaternions, M,
         progress_kind=progress_kind, alpha=alpha, min_step=min_step,

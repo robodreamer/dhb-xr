@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Opt-in noise-robust preprocessing for DHB and DHB-TI encoding:
+  `estimate_noise_sigma`, `savgol_smooth_trajectory` and
+  `smooth_and_resample_by_arclength` in `dhb_xr.preprocessing` smooth
+  positions with Savitzky-Golay and orientations on SO(3), then measure arc
+  length on the smoothed curve before resampling, so the progress variable is
+  no longer inflated by noise. Also available as
+  `TrajectoryPreprocessor(savgol_window=..., arclength_samples=...)` and as
+  `savgol_window` / `savgol_order` on `encode_dhb_dr_ti` and
+  `encode_dhb_qr_ti`. All default to off.
+- `dhb_xr.core.geometry.estimate_initial_frame_svd` and
+  `encode_dhb_dr(..., initial_frame_method="svd")`: the initial roll gauge
+  comes from an SVD line and plane fit over the first 8 samples (window grown
+  over straight starts) instead of the cross product of the first two
+  displacements. This keeps trajectory-relative encodings rigid-transform
+  invariant when the path starts straight and is less sensitive to noise. The
+  x axis still follows the first displacement, so decoding stays exact.
+  `encode_dhb_dr` also accepts a caller-provided `initial_linear_frame` gauge.
+  Both options require `use_default_initial_frames=False` and raise
+  `ValueError` otherwise; the default `initial_frame_method="difference"` is
+  unchanged.
+
 ### Changed
 - `MotionDatabase`, `PrimitiveMemory`, `build_multiscale_dhb_descriptor`
   (and so `ObjectCentricSkillCapsule` descriptors), and

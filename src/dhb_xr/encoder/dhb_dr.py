@@ -218,12 +218,43 @@ def _orthogonal_default_axis(
     return preferred.copy()
 
 
+INITIAL_FRAME_METHODS = ("difference", "svd")
+
+
+def _gauge_y_axis(frame_x: np.ndarray, gauge_frame: np.ndarray) -> np.ndarray:
+    """Roll gauge: the gauge frame's y axis projected onto the plane normal to frame_x."""
+    y = gauge_frame[:, 1] - np.dot(gauge_frame[:, 1], frame_x) * frame_x
+    n = np.linalg.norm(y)
+    if n > 1e-6:
+        return y / n
+    # The gauge frame's x axis is nearly normal to frame_x: use z_g x frame_x.
+    y = np.cross(gauge_frame[:, 2], frame_x)
+    n = np.linalg.norm(y)
+    if n > 1e-6:
+        return y / n
+    return _orthogonal_default_axis(frame_x, gauge_frame[:, 1], gauge_frame[:, 2])
+
+
+def _validated_gauge_frame(frame: np.ndarray) -> np.ndarray:
+    arr = np.asarray(frame, dtype=np.float64)
+    if arr.shape == (4, 4):
+        arr = arr[:3, :3]
+    if arr.shape != (3, 3) or not np.all(np.isfinite(arr)):
+        raise ValueError("initial_linear_frame must be a finite (3, 3) or (4, 4) array")
+    if np.abs(arr.T @ arr - np.eye(3)).max() > 1e-6 or np.linalg.det(arr) < 0:
+        raise ValueError("initial_linear_frame must be a proper rotation (orthonormal, det +1)")
+    return arr
+
+
 def _compute_initial_frames(
     position_diff: np.ndarray,
     rotation_diff: np.ndarray,
     initial_pose: Dict[str, np.ndarray],
     method: EncodingMethod,
     use_default_initial_frames: bool,
+    linear_gauge_frame: Optional[np.ndarray] = None,
+    gauge_positions: Optional[np.ndarray] = None,
+    initial_frame_window: int = 8,
 ) -> Dict[str, Any]:
     x_axis = np.array([1.0, 0.0, 0.0])
     y_axis = np.array([0.0, 1.0, 0.0])
@@ -231,6 +262,7 @@ def _compute_initial_frames(
 
     linear_frame_initial = np.eye(4)
     angular_frame_initial = np.eye(4)
+    frame_info: Optional[Dict[str, Any]] = None
 
     if use_default_initial_frames:
         lx, lx2, ly = x_axis, x_axis, y_axis
@@ -238,12 +270,24 @@ def _compute_initial_frames(
     else:
         lx = _compute_frame_axis_x(position_diff[0], x_axis)
         lx2 = _compute_frame_axis_x(position_diff[1], lx)
-        if np.allclose(lx, x_axis) and np.allclose(lx, lx2):
-            default_y = y_axis
+        if gauge_positions is not None:
+            # The x axis stays on the first displacement so decoding is exact;
+            # the window SVD only fixes the roll gauge (the y axis).
+            linear_gauge_frame, frame_info = geom.estimate_initial_frame_svd(
+                gauge_positions, initial_frame_window, tangent=lx, return_info=True
+            )
+            frame_info["method"] = "svd"
+        if linear_gauge_frame is not None:
+            ly = _gauge_y_axis(lx, linear_gauge_frame)
+            if frame_info is None:
+                frame_info = {"method": "injected", "frame_gauge": "injected"}
         else:
-            default_y = np.array([lx[1] - lx[2], lx[2] - lx[0], lx[0] - lx[1]])
-            default_y = default_y / (np.linalg.norm(default_y) + EPSILON)
-        ly = _compute_frame_axis_y(lx, lx2, default_y)
+            if np.allclose(lx, x_axis) and np.allclose(lx, lx2):
+                default_y = y_axis
+            else:
+                default_y = np.array([lx[1] - lx[2], lx[2] - lx[0], lx[0] - lx[1]])
+                default_y = default_y / (np.linalg.norm(default_y) + EPSILON)
+            ly = _compute_frame_axis_y(lx, lx2, default_y)
         lz = _compute_frame_axis_z(lx, ly, z_axis)
         linear_frame_initial[:3, :3] = np.vstack((lx, ly, lz)).T
         method_enum = _normalize_encoding_method(method)
@@ -269,6 +313,7 @@ def _compute_initial_frames(
         "angular_frame_x": ax,
         "angular_frame_x2": ax2,
         "angular_frame_y": ay,
+        "initial_frame_info": frame_info,
     }
 
 
@@ -284,6 +329,9 @@ def encode_dhb_dr(
     zero_motion_threshold: float = 1e-6,
     validate_frames: bool = False,
     return_diagnostics: bool = False,
+    initial_frame_method: str = "difference",
+    initial_frame_window: int = 8,
+    initial_linear_frame: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """
     Compute DHB invariants (original or double-reflection).
@@ -300,16 +348,53 @@ def encode_dhb_dr(
         zero_motion_threshold: Threshold for zero-motion detection
         validate_frames: Check frame orthogonality at each step
         return_diagnostics: Include encoding diagnostics in output
+        initial_frame_method: How the roll gauge (y axis) of the
+            trajectory-relative initial linear frame is chosen. "difference"
+            (default, unchanged behavior) uses the cross product of the first
+            two displacements. "svd" fits a line and plane to the first
+            ``initial_frame_window`` samples
+            (``dhb_xr.core.geometry.estimate_initial_frame_svd``), growing
+            the window over straight starts, which is less sensitive to noise
+            and stays rigid-transform invariant when the path starts straight.
+            Requires ``use_default_initial_frames=False``.
+        initial_frame_window: Samples in the first SVD window (default 8).
+        initial_linear_frame: Optional caller-provided (3, 3) or (4, 4) frame
+            that sets the roll gauge. Its y axis is projected onto the plane
+            normal to the first displacement; the x axis always follows the
+            first displacement so the encoding stays exactly decodable.
+            Requires ``use_default_initial_frames=False`` and the default
+            ``initial_frame_method``.
 
     Returns:
         dict with linear_motion_invariants, angular_motion_invariants,
         linear_frame_initial, angular_frame_initial, initial_pose,
-        and optionally 'diagnostics' if return_diagnostics=True.
+        optionally 'diagnostics' if return_diagnostics=True, and
+        'initial_frame_info' when the gauge came from "svd" or
+        ``initial_linear_frame``.
     """
     positions = np.asarray(positions, dtype=np.float64)
     quaternions = np.asarray(quaternions, dtype=np.float64)
     n = positions.shape[0]
     assert n > 2 and quaternions.shape[0] == n, "Need >2 samples and matching lengths"
+
+    if initial_frame_method not in INITIAL_FRAME_METHODS:
+        raise ValueError(
+            f"initial_frame_method must be one of {INITIAL_FRAME_METHODS}, "
+            f"got {initial_frame_method!r}"
+        )
+    if use_default_initial_frames and (
+        initial_frame_method != "difference" or initial_linear_frame is not None
+    ):
+        raise ValueError(
+            "initial_frame_method='svd' and initial_linear_frame only apply to "
+            "trajectory-relative frames; pass use_default_initial_frames=False"
+        )
+    if initial_frame_method == "svd" and initial_linear_frame is not None:
+        raise ValueError("Pass either initial_frame_method='svd' or initial_linear_frame, not both")
+    linear_gauge_frame = (
+        None if initial_linear_frame is None else _validated_gauge_frame(initial_linear_frame)
+    )
+    gauge_positions = positions.copy() if initial_frame_method == "svd" else None
 
     if use_default_initial_frames:
         positions = np.vstack((positions[0], positions[0], positions))
@@ -335,7 +420,14 @@ def encode_dhb_dr(
 
     num_steps = position_diff.shape[0]
     frames = _compute_initial_frames(
-        position_diff, rotation_diff, initial_pose, method, use_default_initial_frames
+        position_diff,
+        rotation_diff,
+        initial_pose,
+        method,
+        use_default_initial_frames,
+        linear_gauge_frame=linear_gauge_frame,
+        gauge_positions=gauge_positions,
+        initial_frame_window=initial_frame_window,
     )
 
     k = 4 if dhb_method == DHBMethod.DOUBLE_REFLECTION else 3
@@ -426,6 +518,9 @@ def encode_dhb_dr(
         "angular_frame_initial": frames["angular_frame_initial"],
         "initial_pose": initial_pose,
     }
+
+    if frames["initial_frame_info"] is not None:
+        result["initial_frame_info"] = frames["initial_frame_info"]
 
     if return_diagnostics and diagnostics is not None:
         result["diagnostics"] = diagnostics

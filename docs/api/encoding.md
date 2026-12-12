@@ -20,6 +20,9 @@ def encode_dhb_dr(
     zero_motion_threshold: float = 1e-6,
     validate_frames: bool = False,
     return_diagnostics: bool = False,
+    initial_frame_method: str = "difference",
+    initial_frame_window: int = 8,
+    initial_linear_frame: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
 ```
 
@@ -38,6 +41,15 @@ Encode trajectory to DHB-DR (Double-Reflection) invariants.
 - `zero_motion_threshold`: Threshold for zero-motion detection
 - `validate_frames`: Validate frame orthonormality
 - `return_diagnostics`: Return diagnostic information
+- `initial_frame_method`: Roll gauge of the trajectory-relative initial linear
+  frame. `"difference"` (default, unchanged) uses the cross product of the first
+  two displacements; `"svd"` fits a line and plane to the first
+  `initial_frame_window` samples (see below). Requires
+  `use_default_initial_frames=False`.
+- `initial_frame_window`: Samples in the first SVD window (default 8)
+- `initial_linear_frame`: Optional (3, 3) or (4, 4) frame that sets the roll
+  gauge. Requires `use_default_initial_frames=False` and cannot be combined
+  with `initial_frame_method="svd"`.
 
 **Returns:**
 
@@ -46,6 +58,37 @@ Dictionary containing:
 - `angular_motion_invariants`: Angular motion invariants (M, 4) or (M, 3)
 - `initial_pose`: Initial pose used for encoding
 - Optional diagnostics if `return_diagnostics=True`
+- `initial_frame_info` when the gauge came from `"svd"` or
+  `initial_linear_frame` (`method`, `frame_gauge`, and for SVD `window_used`,
+  `singular_ratio` and `tangent_svd`)
+
+### SVD initial frame
+
+With `use_default_initial_frames=False` the first frame's x axis is the first
+displacement, and the default `"difference"` gauge takes the y axis from the
+cross product of the first two displacements. That cross product rests on
+three raw samples, so it is noisy, and when the path starts exactly straight
+it falls back to a world-axis guess that breaks rigid-transform invariance.
+
+`initial_frame_method="svd"` instead uses
+`dhb_xr.core.geometry.estimate_initial_frame_svd`: the plane normal of the
+first `initial_frame_window` samples, signed by the turning direction, sets
+the y axis. Over a straight start the window doubles until the plane is
+defined; only a completely straight path falls back to a declared gauge
+(reported as `frame_gauge="fallback"`), where the invariants do not depend on
+it. The x axis still follows the first displacement, so the encoding decodes
+exactly with the returned `linear_frame_initial`.
+
+```python
+enc = encode_dhb_dr(
+    positions,
+    quaternions,
+    method=EncodingMethod.POSITION,
+    use_default_initial_frames=False,
+    initial_frame_method="svd",
+)
+print(enc["initial_frame_info"]["frame_gauge"])  # "svd" or "fallback"
+```
 
 ## Usage Example
 

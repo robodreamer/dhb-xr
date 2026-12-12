@@ -3,6 +3,8 @@ SO(3) / SE(3) geometry utilities.
 Quaternion convention: wxyz (scalar-first).
 """
 
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
+
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -165,3 +167,149 @@ def bound_angle(angle: float) -> float:
     elif a <= -np.pi:
         a += 2 * np.pi
     return a
+
+
+def _unit_orthogonal_to(axis: np.ndarray, candidates: Sequence[np.ndarray]) -> np.ndarray:
+    """Return the first candidate projected onto the plane normal to ``axis``."""
+    for candidate in candidates:
+        c = np.asarray(candidate, dtype=np.float64).reshape(3)
+        y = c - np.dot(c, axis) * axis
+        n = np.linalg.norm(y)
+        if n > 1e-6:
+            return y / n
+    return np.array([0.0, 1.0, 0.0])
+
+
+def estimate_initial_frame_svd(
+    positions: np.ndarray,
+    window: int = 8,
+    *,
+    tangent: Optional[np.ndarray] = None,
+    collinear_ratio_tol: float = 0.05,
+    max_window: Optional[int] = None,
+    gauge_up: Sequence[float] = (0.0, 0.0, 1.0),
+    return_info: bool = False,
+) -> Union[np.ndarray, Tuple[np.ndarray, Dict[str, Any]]]:
+    """
+    Estimate a trajectory-relative initial frame from a window of samples by SVD.
+
+    The first ``window`` positions are centered and decomposed as
+    ``X = U S V^T``. The x axis is the principal direction ``v1`` of this first
+    window, signed toward its net displacement. The z axis is the plane normal
+    ``v3`` signed by the turning direction ``d_a x d_b``, where ``d_a`` and
+    ``d_b`` are the chords of the first and second half of the window, and
+    ``y = z x x``.
+
+    If the window is nearly collinear (``s2 / s1 < collinear_ratio_tol``), it is
+    doubled until it is not or until ``max_window`` samples (default: all) are
+    used. Growing only affects the plane; the x axis always comes from the
+    first window, so curvature does not bias it. The plane from the largest
+    window is used as long as it is numerically defined. Only an exactly
+    straight (or stationary) trajectory falls back to a declared gauge,
+    ``y = normalize(g - (g . x) x)`` with ``g = gauge_up``, reported as
+    ``frame_gauge = "fallback"``. On a straight
+    path the double-reflection transport never turns the frame, so the gauge
+    choice does not change the invariants.
+
+    Every step uses only differences of positions and signs fixed by the data,
+    so the frame rotates with the trajectory: for a rigid transform
+    ``p -> R p + t`` the returned frame becomes ``R F``.
+
+    Args:
+        positions: (N, 3) positions, N >= 2.
+        window: number of leading samples in the first SVD window (>= 3).
+        tangent: optional (3,) x axis to keep (for example the first
+            displacement, so the encoder stays exactly decodable). The SVD
+            plane then only sets the roll about this axis.
+        collinear_ratio_tol: s2/s1 ratio below which the window is grown.
+        max_window: cap on the grown window, in samples (default: N).
+        gauge_up: (3,) gauge direction used only for straight trajectories.
+        return_info: if True, also return a diagnostics dict.
+
+    Returns:
+        (3, 3) rotation matrix whose columns are the x, y and z axes, and the
+        diagnostics dict (``window_used``, ``singular_ratio``, ``frame_gauge``,
+        ``tangent_svd``) when ``return_info`` is True.
+    """
+    pts = np.asarray(positions, dtype=np.float64)
+    if pts.ndim != 2 or pts.shape[1] != 3 or pts.shape[0] < 2:
+        raise ValueError("positions must have shape (N, 3) with N >= 2")
+    if int(window) != window or window < 3:
+        raise ValueError("window must be an integer >= 3")
+    if collinear_ratio_tol < 0:
+        raise ValueError("collinear_ratio_tol must be non-negative")
+    n = pts.shape[0]
+    cap = n if max_window is None else int(min(max(max_window, 3), n))
+    k = int(min(window, cap))
+
+    def _svd(count: int) -> Tuple[np.ndarray, np.ndarray]:
+        block = pts[:count] - pts[:count].mean(axis=0)
+        _, sv, vt = np.linalg.svd(block, full_matrices=True)
+        sv = np.concatenate([sv, np.zeros(3 - sv.shape[0])])
+        return sv, vt
+
+    def _signed_principal(count: int, sv_: np.ndarray, vt_: np.ndarray) -> Optional[np.ndarray]:
+        if sv_[0] <= _EPS:
+            return None
+        v1 = vt_[0]
+        return -v1 if np.dot(v1, pts[count - 1] - pts[0]) < 0 else v1
+
+    sv, vt = _svd(k)
+    # The tangent comes from the first window only: growing it would let
+    # curvature bias the direction. The window grows only to define the plane.
+    tangent_svd = _signed_principal(k, sv, vt)
+    while k < cap and (sv[0] <= _EPS or sv[1] < collinear_ratio_tol * sv[0]):
+        k = int(min(2 * k, cap))
+        sv, vt = _svd(k)
+        if tangent_svd is None:
+            tangent_svd = _signed_principal(k, sv, vt)
+
+    scale = float(sv[0])
+    ratio = float(sv[1] / scale) if scale > _EPS else 0.0
+
+    if tangent is not None:
+        x = np.asarray(tangent, dtype=np.float64).reshape(3)
+        nx = np.linalg.norm(x)
+        if nx <= _EPS:
+            raise ValueError("tangent must be a non-zero vector")
+        x = x / nx
+    elif tangent_svd is not None:
+        x = tangent_svd.copy()
+    else:
+        x = np.array([1.0, 0.0, 0.0])
+
+    gauge = "svd"
+    y = None
+    if scale > _EPS and sv[1] > 1e-9 * scale:
+        h = k // 2
+        d_a = pts[h] - pts[0]
+        d_b = pts[k - 1] - pts[h]
+        z = vt[2]
+        if float(np.dot(z, np.cross(d_a, d_b))) < 0:
+            z = -z
+        z = z - np.dot(z, x) * x
+        nz = np.linalg.norm(z)
+        if nz > 1e-9:
+            y = np.cross(z / nz, x)
+    if y is None:
+        gauge = "fallback"
+        y = _unit_orthogonal_to(
+            x,
+            (
+                np.asarray(gauge_up, dtype=np.float64),
+                np.array([1.0, 0.0, 0.0]),
+                np.array([0.0, 1.0, 0.0]),
+            ),
+        )
+    y = y / np.linalg.norm(y)
+    frame = np.column_stack((x, y, np.cross(x, y)))
+    if not return_info:
+        return frame
+    info: Dict[str, Any] = {
+        "window_used": k,
+        "singular_ratio": ratio,
+        "frame_gauge": gauge,
+        "tangent_svd": None if tangent_svd is None else tangent_svd.copy(),
+    }
+    return frame, info
+

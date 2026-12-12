@@ -5,6 +5,8 @@ Provides utilities for preparing trajectories before DHB encoding:
 - TrajectoryPreprocessor: Full preprocessing pipeline
 - Diagnostics: Trajectory quality analysis
 - Cleaning utilities: Smoothing, alignment, zero-motion handling
+- Noise-robust smoothing: Savitzky-Golay (positions and SO(3)) with
+  arc-length resampling measured on the smoothed curve
 
 Example:
     >>> from dhb_xr.preprocessing import TrajectoryPreprocessor, analyze_trajectory
@@ -22,6 +24,9 @@ Example:
 from .trajectory_cleaner import (
     TrajectoryPreprocessor,
     ProcessedTrajectory,
+    estimate_noise_sigma,
+    savgol_smooth_trajectory,
+    smooth_and_resample_by_arclength,
 )
 from .diagnostics import (
     TrajectoryDiagnostics,
@@ -34,6 +39,10 @@ __all__ = [
     # Main preprocessor
     "TrajectoryPreprocessor",
     "ProcessedTrajectory",
+    # Noise-robust smoothing
+    "estimate_noise_sigma",
+    "savgol_smooth_trajectory",
+    "smooth_and_resample_by_arclength",
     # Diagnostics
     "TrajectoryDiagnostics",
     "analyze_trajectory",
