@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 import numpy as np
 
 from dhb_xr.primitives.analytic import minimum_jerk_blend
+from dhb_xr.primitives.bimanual import (
+    BimanualCoupling,
+    pose_errors,
+    relative_pose_motion,
+    retarget_bimanual,
+)
 from dhb_xr.primitives.contracts import (
+    BimanualCandidatePair,
     MotionPath,
     PrimitiveCandidate,
     PrimitiveContractError,
     PrimitiveEvidence,
     PrimitiveFamily,
+    ScheduledEndEffectorAction,
 )
 from dhb_xr.primitives.sources import PrimitiveRequest
 
@@ -431,6 +439,104 @@ class PersistentRelationalFatropSource:
                 source_id=self.source_id,
             ),
         )
+
+
+class BimanualCoupledSource:
+    """Turn single-path anchor candidates into coupled two-hand candidate pairs.
+
+    The wrapped ``anchor_source`` sees an ordinary :class:`PrimitiveRequest`
+    whose start and goal are anchor poses (the midpoint, a hand, or the held
+    object, as declared by the coupling). Every anchor candidate is split back
+    into left and right candidates that carry the demonstrated relative pose
+    ``T_L^-1 T_R`` exactly, sample by sample on the coupling's arc-length
+    phase. The result is a :class:`BimanualCandidatePair`, not two
+    alternatives, so this class deliberately exposes ``propose_pairs`` rather
+    than ``propose``. The pair is an unapproved proposal: reachability,
+    collisions, and internal forces of a closed chain are checked downstream.
+    """
+
+    def __init__(
+        self,
+        anchor_source: Any,
+        coupling: BimanualCoupling,
+        *,
+        left_end_effector_actions: tuple[ScheduledEndEffectorAction, ...] = (),
+        right_end_effector_actions: tuple[ScheduledEndEffectorAction, ...] = (),
+    ) -> None:
+        if not hasattr(anchor_source, "propose") or not hasattr(anchor_source, "source_id"):
+            raise PrimitiveContractError("anchor_source must provide source_id and propose(...)")
+        if not isinstance(coupling, BimanualCoupling):
+            raise PrimitiveContractError("coupling must be BimanualCoupling")
+        left_actions = tuple(left_end_effector_actions)
+        right_actions = tuple(right_end_effector_actions)
+        if not all(
+            isinstance(item, ScheduledEndEffectorAction) for item in left_actions + right_actions
+        ):
+            raise PrimitiveContractError(
+                "end-effector actions must contain ScheduledEndEffectorAction values"
+            )
+        self.anchor_source = anchor_source
+        self.coupling = coupling
+        self.left_end_effector_actions = left_actions
+        self.right_end_effector_actions = right_actions
+
+    @property
+    def source_id(self) -> str:
+        return f"bimanual-{self.coupling.anchor.value}:{self.anchor_source.source_id}"
+
+    def propose_pairs(self, request: PrimitiveRequest) -> tuple[BimanualCandidatePair, ...]:
+        pairs = []
+        for candidate in self.anchor_source.propose(request):
+            if candidate.motion is None:
+                raise PrimitiveContractError(
+                    "bimanual coupling requires anchor candidates with a motion path"
+                )
+            arms = retarget_bimanual(self.coupling, candidate.motion)
+            expected_p, expected_q = self.coupling.relative_at(
+                self.coupling.phases
+                if candidate.motion.samples == self.coupling.samples
+                else np.linspace(0.0, 1.0, candidate.motion.samples)
+            )
+            expected = MotionPath(
+                expected_p,
+                expected_q,
+                candidate.motion.timestamps_s,
+                frame_id=self.coupling.relative_motion.frame_id,
+            )
+            position_error, rotation_error = pose_errors(
+                expected, relative_pose_motion(arms.left, arms.right)
+            )
+            summary = {
+                "source_id": self.source_id,
+                "anchor": self.coupling.anchor.value,
+                "closed_chain": self.coupling.closed_chain,
+                "max_relative_position_error_m": float(np.max(position_error)),
+                "max_relative_rotation_error_rad": float(np.max(rotation_error)),
+            }
+            arm_candidates = {}
+            for arm, motion, actions in (
+                ("left", arms.left, self.left_end_effector_actions),
+                ("right", arms.right, self.right_end_effector_actions),
+            ):
+                metadata = dict(candidate.metadata)
+                metadata["bimanual"] = {**summary, "arm": arm, "pair_id": candidate.primitive_id}
+                arm_candidates[arm] = replace(
+                    candidate,
+                    primitive_id=f"{candidate.primitive_id}:{arm}",
+                    motion=motion,
+                    end_effector_actions=actions,
+                    metadata=metadata,
+                )
+            pairs.append(
+                BimanualCandidatePair(
+                    pair_id=candidate.primitive_id,
+                    left=arm_candidates["left"],
+                    right=arm_candidates["right"],
+                    anchor=candidate,
+                    metadata=summary,
+                )
+            )
+        return tuple(pairs)
 
 
 def _resample_reference(

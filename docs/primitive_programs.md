@@ -166,6 +166,76 @@ Every returned candidate retains its reference frames, observation epoch,
 gripper actions, guards, evidence, and backend metadata. A source produces an
 unapproved proposal; it cannot approve safety or task success.
 
+## Bimanual relative-pose coupling
+
+Encoding each hand on its own drops the inter-hand geometry. The bimanual
+helpers split a two-hand motion into two channels instead:
+
+- the raw relative pose `T_rel(s) = T_L(s)^-1 T_R(s)`, stored as poses and
+  never DHB-encoded; and
+- one shared anchor path: the SE(3) geodesic midpoint (default), either hand,
+  or an object frame `T_O = T_L T_LO` when the grasp offset is known.
+
+`T_rel` is world invariant on its own, since `(G T_L)^-1 (G T_R) = T_L^-1 T_R`.
+For a rigid carry it is constant, and DHB of a constant path is degenerate,
+so only the anchor goes through the single-path tools (descriptors, retrieval,
+retargeting). Both channels are indexed by a coupled arc-length phase `s`
+(anchor plus relative translation, plus `rotation_length_m` metres per radian
+of rotation), so recordings of the same motion at different speeds line up.
+
+```python
+import numpy as np
+from dhb_xr.primitives import (
+    MotionPath,
+    decode_bimanual,
+    encode_bimanual,
+    minimum_jerk_path,
+    relative_pose_motion,
+    retarget_bimanual,
+)
+
+t = np.linspace(0.0, 1.0, 50)
+box = np.column_stack([0.5 + 0.2 * t, 0.1 * np.sin(np.pi * t), 0.4 + 0.1 * t])
+identity = np.tile([1.0, 0.0, 0.0, 0.0], (50, 1))
+left = MotionPath(box - [0.0, 0.15, 0.0], identity, 2.0 * t)
+right = MotionPath(box + [0.0, 0.15, 0.0], identity, 2.0 * t)
+
+coupling = encode_bimanual(left, right, anchor="midpoint", samples=50)
+assert coupling.closed_chain  # rigid carry: T_rel stays constant
+arms = decode_bimanual(coupling)  # exact reconstruction of both hands
+
+new_anchor = minimum_jerk_path(
+    np.array([0.2, -0.3, 0.6]), np.array([1.0, 0.0, 0.0, 0.0]),
+    np.array([0.6, 0.2, 0.8]), np.array([0.9239, 0.0, 0.0, 0.3827]),
+    samples=50,
+)
+moved = retarget_bimanual(coupling, new_anchor)
+relative = relative_pose_motion(moved.left, moved.right)
+assert np.allclose(relative.positions, coupling.relative_motion.positions)
+```
+
+- `retarget_bimanual` carries the demonstrated relative pose exactly along a
+  new anchor path from any single-path source. It does not re-solve or
+  regularize the relative channel; handovers that should adapt their relative
+  motion need a dedicated optimizer.
+- `closed_chain` is `True` when `T_rel` stays within `rigid_tol_m` and
+  `rigid_tol_rad`. Tracking errors on a closed chain become internal forces;
+  object-level impedance and internal-wrench regulation belong to the
+  downstream controller.
+- At a constant half-turn relative rotation (opposed grasps) the midpoint
+  branch is fixed from the relative pose itself and then followed by
+  continuity. The midpoint anchor is rejected once the relative rotation winds
+  a full turn; use a hand or object anchor there.
+- `BimanualCoupledSource` wraps any single-path source: the request's start
+  and goal are anchor poses, and each anchor candidate becomes a
+  `BimanualCandidatePair` of left and right candidates that must be executed
+  together.
+- `BimanualSkillCapsule` keeps the raw left and right world paths plus the
+  coupling, and derives a DHB descriptor from the anchor path only (omitted
+  when the anchor does not translate). Its JSON carries
+  `"capsule_kind": "bimanual"`, and single-arm `ObjectCentricSkillCapsule`
+  files load unchanged.
+
 ## Demonstration segmentation
 
 `exact_gripper_run_control_indices` reproduces a sample-exact scalar

@@ -12,14 +12,17 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Mapping, Optional, Protocol
 
 import numpy as np
 
 from dhb_xr.core import geometry as geom
 from dhb_xr.core.types import DHBMethod, EncodingMethod
 from dhb_xr.encoder.dhb_dr import encode_dhb_dr
+from dhb_xr.primitives.bimanual import BimanualCoupling, encode_bimanual
 from dhb_xr.primitives.contracts import (
+    BimanualAnchor,
+    BimanualMotionPath,
     MotionPath,
     PrimitiveCandidate,
     PrimitiveContractError,
@@ -29,6 +32,9 @@ from dhb_xr.primitives.contracts import (
 from dhb_xr.primitives.sources import PrimitiveRequest
 
 CAPSULE_SCHEMA_VERSION = 1
+BIMANUAL_CAPSULE_SCHEMA_VERSION = 1
+BIMANUAL_CAPSULE_KIND = "bimanual"
+_STATIONARY_ANCHOR_M = 1e-6
 _REQUIRED_PROVENANCE = (
     "source_uri",
     "source_revision",
@@ -353,6 +359,11 @@ class ObjectCentricSkillCapsule:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> ObjectCentricSkillCapsule:
+        if "capsule_kind" in payload:
+            raise PrimitiveContractError(
+                f"payload is a {payload['capsule_kind']!r} capsule; "
+                "load it with the matching capsule class"
+            )
         return cls(
             schema_version=int(payload["schema_version"]),
             capsule_id=str(payload["capsule_id"]),
@@ -380,6 +391,196 @@ class ObjectCentricSkillCapsule:
 
     @classmethod
     def load(cls, path: str | Path) -> ObjectCentricSkillCapsule:
+        return cls.from_dict(json.loads(Path(path).read_text()))
+
+
+@dataclass(frozen=True)
+class BimanualSkillCapsule:
+    """Raw two-hand trajectories plus their anchor / relative-pose coupling.
+
+    The raw left and right world paths are kept as the source of truth. The
+    coupling stores the inter-hand relative pose ``T_L^-1 T_R`` raw (never
+    DHB-encoded) and the shared anchor path on a coupled arc-length phase
+    grid. The optional descriptor is derived from the anchor path only, in its
+    initial pose; it is omitted when the anchor does not translate (for
+    example a symmetric handover around a fixed midpoint).
+    """
+
+    capsule_id: str
+    semantic_label: str
+    left_world: MotionPath
+    right_world: MotionPath
+    coupling: BimanualCoupling
+    descriptor: Optional[MultiscaleDhbDescriptor]
+    evidence: PrimitiveEvidence
+    provenance: Mapping[str, Any]
+    left_end_effector_actions: tuple[ScheduledEndEffectorAction, ...] = ()
+    right_end_effector_actions: tuple[ScheduledEndEffectorAction, ...] = ()
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+    schema_version: int = BIMANUAL_CAPSULE_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        capsule_id = str(self.capsule_id).strip()
+        label = str(self.semantic_label).strip()
+        if not capsule_id or not label:
+            raise PrimitiveContractError("capsule_id and semantic_label must be non-empty")
+        if self.schema_version != BIMANUAL_CAPSULE_SCHEMA_VERSION:
+            raise PrimitiveContractError(
+                f"unsupported bimanual capsule schema {self.schema_version!r}"
+            )
+        pair = BimanualMotionPath(self.left_world, self.right_world)
+        if not isinstance(self.coupling, BimanualCoupling):
+            raise PrimitiveContractError("coupling must be BimanualCoupling")
+        if self.coupling.frame_id != pair.frame_id:
+            raise PrimitiveContractError("coupling anchor frame must match the arms' frame_id")
+        if self.descriptor is not None and not isinstance(
+            self.descriptor, MultiscaleDhbDescriptor
+        ):
+            raise PrimitiveContractError("descriptor must be MultiscaleDhbDescriptor or None")
+        actions = {}
+        for name in ("left_end_effector_actions", "right_end_effector_actions"):
+            values = tuple(getattr(self, name))
+            if not all(isinstance(item, ScheduledEndEffectorAction) for item in values):
+                raise PrimitiveContractError(
+                    f"{name} must contain ScheduledEndEffectorAction values"
+                )
+            actions[name] = values
+        if not isinstance(self.evidence, PrimitiveEvidence):
+            raise PrimitiveContractError("evidence must be PrimitiveEvidence")
+        provenance = _json_mapping(self.provenance, "capsule provenance")
+        missing = [key for key in _REQUIRED_PROVENANCE if not str(provenance.get(key, "")).strip()]
+        if missing:
+            raise PrimitiveContractError(
+                "capsule provenance is missing required fields: " + ", ".join(missing)
+            )
+        object.__setattr__(self, "capsule_id", capsule_id)
+        object.__setattr__(self, "semantic_label", label)
+        for name, values in actions.items():
+            object.__setattr__(self, name, values)
+        object.__setattr__(self, "provenance", provenance)
+        object.__setattr__(self, "metadata", _json_mapping(self.metadata, "capsule metadata"))
+
+    @classmethod
+    def capture(
+        cls,
+        *,
+        capsule_id: str,
+        semantic_label: str,
+        left_world: MotionPath,
+        right_world: MotionPath,
+        evidence: PrimitiveEvidence,
+        provenance: Mapping[str, Any],
+        anchor: BimanualAnchor | str = BimanualAnchor.MIDPOINT,
+        object_offset: Optional[np.ndarray] = None,
+        samples: Optional[int] = None,
+        rotation_length_m: float = 0.1,
+        rigid_tol_m: float = 1e-3,
+        rigid_tol_rad: float = 1e-3,
+        left_end_effector_actions: tuple[ScheduledEndEffectorAction, ...] = (),
+        right_end_effector_actions: tuple[ScheduledEndEffectorAction, ...] = (),
+        descriptor_scales: tuple[int, ...] = (8, 16, 32),
+        descriptor_stride_fraction: float = 0.5,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> BimanualSkillCapsule:
+        coupling = encode_bimanual(
+            left_world,
+            right_world,
+            anchor=anchor,
+            object_offset=object_offset,
+            samples=samples,
+            rotation_length_m=rotation_length_m,
+            rigid_tol_m=rigid_tol_m,
+            rigid_tol_rad=rigid_tol_rad,
+        )
+        anchor_length = float(
+            np.sum(np.linalg.norm(np.diff(coupling.anchor_motion.positions, axis=0), axis=1))
+        )
+        descriptor = None
+        if anchor_length > _STATIONARY_ANCHOR_M:
+            descriptor = build_multiscale_dhb_descriptor(
+                motion_in_initial_frame(coupling.anchor_motion),
+                scales=descriptor_scales,
+                stride_fraction=descriptor_stride_fraction,
+            )
+        return cls(
+            capsule_id=capsule_id,
+            semantic_label=semantic_label,
+            left_world=left_world,
+            right_world=right_world,
+            coupling=coupling,
+            descriptor=descriptor,
+            evidence=evidence,
+            provenance=provenance,
+            left_end_effector_actions=left_end_effector_actions,
+            right_end_effector_actions=right_end_effector_actions,
+            metadata={} if metadata is None else metadata,
+        )
+
+    @property
+    def closed_chain(self) -> bool:
+        return self.coupling.closed_chain
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "capsule_kind": BIMANUAL_CAPSULE_KIND,
+            "schema_version": self.schema_version,
+            "capsule_id": self.capsule_id,
+            "semantic_label": self.semantic_label,
+            "left_world": self.left_world.to_dict(),
+            "right_world": self.right_world.to_dict(),
+            "coupling": self.coupling.to_dict(),
+            "descriptor": None if self.descriptor is None else self.descriptor.to_dict(),
+            "left_end_effector_actions": [
+                action.to_dict() for action in self.left_end_effector_actions
+            ],
+            "right_end_effector_actions": [
+                action.to_dict() for action in self.right_end_effector_actions
+            ],
+            "evidence": self.evidence.to_dict(),
+            "provenance": dict(self.provenance),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> BimanualSkillCapsule:
+        if payload.get("capsule_kind") != BIMANUAL_CAPSULE_KIND:
+            raise PrimitiveContractError(
+                "payload is not a bimanual capsule; load single-arm capsules with "
+                "ObjectCentricSkillCapsule"
+            )
+        descriptor = payload.get("descriptor")
+        return cls(
+            schema_version=int(payload["schema_version"]),
+            capsule_id=str(payload["capsule_id"]),
+            semantic_label=str(payload["semantic_label"]),
+            left_world=MotionPath.from_dict(payload["left_world"]),
+            right_world=MotionPath.from_dict(payload["right_world"]),
+            coupling=BimanualCoupling.from_dict(payload["coupling"]),
+            descriptor=(
+                None if descriptor is None else MultiscaleDhbDescriptor.from_dict(descriptor)
+            ),
+            evidence=PrimitiveEvidence.from_dict(payload["evidence"]),
+            provenance=payload["provenance"],
+            left_end_effector_actions=tuple(
+                ScheduledEndEffectorAction.from_dict(item)
+                for item in payload.get("left_end_effector_actions", ())
+            ),
+            right_end_effector_actions=tuple(
+                ScheduledEndEffectorAction.from_dict(item)
+                for item in payload.get("right_end_effector_actions", ())
+            ),
+            metadata=payload.get("metadata", {}),
+        )
+
+    def save(self, path: str | Path) -> None:
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_suffix(destination.suffix + ".tmp")
+        temporary.write_text(json.dumps(self.to_dict(), indent=2, sort_keys=True) + "\n")
+        temporary.replace(destination)
+
+    @classmethod
+    def load(cls, path: str | Path) -> BimanualSkillCapsule:
         return cls.from_dict(json.loads(Path(path).read_text()))
 
 

@@ -113,6 +113,26 @@ retained and never promotes evidence.
 These functions propose boundaries; they do not infer executable skill names
 or prove semantic correctness.
 
+## Bimanual coupling
+
+| API | Purpose |
+| --- | --- |
+| `BimanualMotionPath` | Two synchronized hand paths in one frame. |
+| `BimanualAnchor` | Shared anchor: `midpoint`, `left`, `right`, or `object`. |
+| `BimanualCoupling` | Anchor path plus raw `T_L^-1 T_R` on a coupled arc-length phase grid. |
+| `encode_bimanual` | Split two hand paths into a coupling, optionally resampled by arc length. |
+| `decode_bimanual` | Reconstruct both hands exactly from a coupling. |
+| `retarget_bimanual` | Carry the stored relative pose along a new anchor path. |
+| `relative_pose_motion` | Raw relative pose `T_L^-1 T_R` of two synchronized paths. |
+| `coupled_arc_length` | Cumulative arc length used for the shared phase. |
+| `pose_errors` | Per-sample position and rotation error between two paths. |
+| `BimanualCoupledSource` | Turn single-path anchor candidates into coupled pairs (`propose_pairs`). |
+| `BimanualCandidatePair` | Left and right candidates that must run together. |
+| `BimanualSkillCapsule` | Raw two-hand trajectories, coupling, anchor descriptor, evidence, and source history. |
+
+The relative channel is stored raw, never DHB-encoded. See the
+[primitive-program guide](../primitive_programs.md#bimanual-relative-pose-coupling).
+
 ## Portfolio evaluation and gates
 
 | API | Purpose |

@@ -12,6 +12,9 @@ from typing import Any
 _EXPORT_GROUPS = {
     "dhb_xr.primitives.contracts": (
         "ActionTiming",
+        "BimanualAnchor",
+        "BimanualCandidatePair",
+        "BimanualMotionPath",
         "Comparison",
         "ContactMode",
         "EndEffectorCommand",
@@ -58,8 +61,18 @@ _EXPORT_GROUPS = {
         "PrimitiveFeedback",
         "PrimitiveProgramExecutor",
     ),
+    "dhb_xr.primitives.bimanual": (
+        "BimanualCoupling",
+        "coupled_arc_length",
+        "decode_bimanual",
+        "encode_bimanual",
+        "pose_errors",
+        "relative_pose_motion",
+        "retarget_bimanual",
+    ),
     "dhb_xr.primitives.adapters": (
         "BackendPrimitiveSource",
+        "BimanualCoupledSource",
         "DHBRetargetSource",
         "EndpointCorrectedReferenceSource",
         "PersistentRelationalFatropSource",
@@ -75,6 +88,7 @@ _EXPORT_GROUPS = {
         "VerificationRecord",
     ),
     "dhb_xr.primitives.skill_capsule": (
+        "BimanualSkillCapsule",
         "CapsuleRelation",
         "DhbDescriptorWindow",
         "MultiscaleDhbDescriptor",

@@ -42,8 +42,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `export_casadi_decode.build_bend_function` builds a cached CasADi graph from
   the bend parameters to positions, the endpoint, the endpoint Jacobian, and
   the position Jacobian.
+- Bimanual relative-pose coupling in `dhb_xr.primitives`:
+  `encode_bimanual` splits two synchronized hand paths into one anchor path
+  (SE(3) midpoint, either hand, or a held object frame) and the raw
+  inter-hand relative pose `T_L^-1 T_R`, both on a coupled arc-length phase
+  so time-warped recordings align. The relative pose is world invariant on its
+  own and is stored raw, never DHB-encoded. `decode_bimanual` reconstructs
+  both hands exactly, `retarget_bimanual` carries the relative pose along a
+  new anchor path, and `closed_chain` flags rigid carries. Also adds
+  `BimanualMotionPath`, `BimanualCandidatePair`, `BimanualCoupledSource`
+  (single-path source to coupled pairs), `BimanualSkillCapsule`,
+  `relative_pose_motion`, `coupled_arc_length` and `pose_errors`.
 
 ### Changed
+- `ObjectCentricSkillCapsule.from_dict` now rejects payloads that carry a
+  `capsule_kind` field (for example a saved `BimanualSkillCapsule`) with
+  `PrimitiveContractError` instead of failing on a missing key. Existing
+  single-arm capsule files have no such field and load unchanged.
 - `MotionDatabase`, `PrimitiveMemory`, `build_multiscale_dhb_descriptor`
   (and so `ObjectCentricSkillCapsule` descriptors), and
   `BatchedTrajectoryOptimizer` now encode with trajectory-relative initial

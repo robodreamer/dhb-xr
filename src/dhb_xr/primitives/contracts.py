@@ -113,6 +113,19 @@ class TransitionEvent(str, Enum):
     CANCELLED = "cancelled"
 
 
+class BimanualAnchor(str, Enum):
+    """Shared anchor frame that carries a bimanual motion through DHB tools.
+
+    Only the anchor path is a single-path problem (encode, retrieve, retarget,
+    bend). The inter-hand relative pose is carried separately and raw.
+    """
+
+    MIDPOINT = "midpoint"
+    LEFT = "left"
+    RIGHT = "right"
+    OBJECT = "object"
+
+
 def _as_enum(value: Any, enum_type: type[Enum], field_name: str) -> Enum:
     try:
         return value if isinstance(value, enum_type) else enum_type(value)
@@ -240,6 +253,51 @@ class MotionPath:
             quaternions_wxyz=np.asarray(payload["quaternions_wxyz"], dtype=np.float64),
             timestamps_s=np.asarray(payload["timestamps_s"], dtype=np.float64),
             frame_id=str(payload.get("frame_id", "world")),
+        )
+
+
+@dataclass(frozen=True)
+class BimanualMotionPath:
+    """Two synchronized hand paths expressed in one shared frame.
+
+    Both arms must have the same sample count, the same timestamps, and the
+    same ``frame_id``. Use :func:`dhb_xr.primitives.relative_pose_motion` for
+    the raw relative pose ``T_L^-1 T_R``.
+    """
+
+    left: MotionPath
+    right: MotionPath
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.left, MotionPath) or not isinstance(self.right, MotionPath):
+            raise PrimitiveContractError("bimanual left and right must be MotionPath values")
+        if self.left.samples != self.right.samples:
+            raise PrimitiveContractError("bimanual arms must have the same sample count")
+        if not np.allclose(self.left.timestamps_s, self.right.timestamps_s, rtol=0.0, atol=1e-9):
+            raise PrimitiveContractError("bimanual arms must share timestamps")
+        if self.left.frame_id != self.right.frame_id:
+            raise PrimitiveContractError("bimanual arms must be expressed in the same frame_id")
+
+    @property
+    def samples(self) -> int:
+        return self.left.samples
+
+    @property
+    def frame_id(self) -> str:
+        return self.left.frame_id
+
+    @property
+    def timestamps_s(self) -> np.ndarray:
+        return self.left.timestamps_s
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"left": self.left.to_dict(), "right": self.right.to_dict()}
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> BimanualMotionPath:
+        return cls(
+            left=MotionPath.from_dict(payload["left"]),
+            right=MotionPath.from_dict(payload["right"]),
         )
 
 
@@ -606,6 +664,63 @@ class PrimitiveCandidate:
             ),
             timeout_s=payload.get("timeout_s"),
             observation_epoch=int(payload.get("observation_epoch", 0)),
+            metadata=payload.get("metadata", {}),
+        )
+
+
+@dataclass(frozen=True)
+class BimanualCandidatePair:
+    """Left and right candidates that must be executed together.
+
+    A pair is not two alternatives: gating or executing one arm without the
+    other breaks the inter-hand relative pose. ``anchor`` keeps the
+    single-path candidate the pair was derived from, when there is one.
+    """
+
+    pair_id: str
+    left: PrimitiveCandidate
+    right: PrimitiveCandidate
+    anchor: Optional[PrimitiveCandidate] = None
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("left", "right"):
+            value = getattr(self, name)
+            if not isinstance(value, PrimitiveCandidate):
+                raise PrimitiveContractError(f"bimanual {name} must be PrimitiveCandidate")
+            if value.motion is None:
+                raise PrimitiveContractError(f"bimanual {name} candidate requires a motion path")
+        if self.anchor is not None and not isinstance(self.anchor, PrimitiveCandidate):
+            raise PrimitiveContractError("bimanual anchor must be PrimitiveCandidate or None")
+        assert self.left.motion is not None and self.right.motion is not None
+        BimanualMotionPath(self.left.motion, self.right.motion)
+        if self.left.observation_epoch != self.right.observation_epoch:
+            raise PrimitiveContractError("bimanual candidates must share an observation epoch")
+        object.__setattr__(self, "pair_id", _nonempty(self.pair_id, "pair_id"))
+        object.__setattr__(self, "metadata", _metadata(self.metadata))
+
+    @property
+    def motion(self) -> BimanualMotionPath:
+        assert self.left.motion is not None and self.right.motion is not None
+        return BimanualMotionPath(self.left.motion, self.right.motion)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "pair_id": self.pair_id,
+            "left": self.left.to_dict(),
+            "right": self.right.to_dict(),
+            "anchor": None if self.anchor is None else self.anchor.to_dict(),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> BimanualCandidatePair:
+        anchor = payload.get("anchor")
+        return cls(
+            pair_id=str(payload["pair_id"]),
+            left=PrimitiveCandidate.from_dict(payload["left"]),
+            right=PrimitiveCandidate.from_dict(payload["right"]),
+            anchor=None if anchor is None else PrimitiveCandidate.from_dict(anchor),
             metadata=payload.get("metadata", {}),
         )
 
