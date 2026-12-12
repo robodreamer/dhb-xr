@@ -28,6 +28,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Both options require `use_default_initial_frames=False` and raise
   `ValueError` otherwise; the default `initial_frame_method="difference"` is
   unchanged.
+- `dhb_xr.optimization.nullspace_bender`: endpoint-nullspace bending of
+  linear DHB-DR invariants. `bend_to_clearance` bends a demo path away from
+  obstacles through a smooth B-spline basis on log step length and the `ry`
+  and `rz` angles, keeps the final position and travel direction exact with
+  Gauss-Newton endpoint corrections, and leaves the start pose, first segment,
+  twist and orientation invariants unchanged. `shoot_single_homotopy`
+  samples bends around one homotopy-class seed in the endpoint nullspace,
+  updates the class mean with effective-sample-size-controlled weights, and
+  polishes the best sample to an exact endpoint. Also adds `BendBasis`,
+  `SphereESDF`, `homotopy_seed`, and a batched NumPy decoder
+  (`decode_linear_positions`).
+- `export_casadi_decode.build_bend_function` builds a cached CasADi graph from
+  the bend parameters to positions, the endpoint, the endpoint Jacobian, and
+  the position Jacobian.
 
 ### Changed
 - `MotionDatabase`, `PrimitiveMemory`, `build_multiscale_dhb_descriptor`
@@ -48,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `0.01` had no effect; behavior for default callers is unchanged.
 
 ### Fixed
+- `generate_trajectory(..., enable_collision_constraints=True)` (both the
+  `dhb_xr.optimization` facade and the CasADi/IPOPT path) now raises
+  `NotImplementedError` instead of silently ignoring the flag; no backend
+  enforced obstacles.
 - The trajectory-relative initial angular frame is now orthonormal when the
   first two rotation increments share an axis that is not orthogonal to the
   world y axis; previously such frames could not be passed back to the decoder.

@@ -83,6 +83,61 @@ runs.
 See [GPU Decode](../gpu_decode.md) for install, build, cache, and troubleshooting
 details.
 
+## Endpoint-Nullspace Bending and Single-Homotopy Shooting
+
+`dhb_xr.optimization.nullspace_bender` bends a demonstrated path away from
+obstacles by changing its linear DHB-DR invariants, not its Cartesian points.
+A clamped cubic B-spline basis (default `K = 8` functions per channel) acts
+on the log step length and on the `ry` and `rz` bend angles, so a
+bend is smooth, keeps the twist channel and every orientation invariant, and
+is unchanged by a rigid transform of the scene.
+
+- `bend_to_clearance(lin_inv, p0, initial_frame, esdf, goal_position,
+  goal_tangent)` takes trust-region Gauss-Newton steps on a clearance
+  residual inside the nullspace of the endpoint Jacobian. The endpoint
+  residual pins the final position and the final travel direction (rank 5);
+  the start position and first segment direction are fixed by construction.
+  Each step is followed by Gauss-Newton endpoint corrections, because a
+  nullspace step is only first-order exact.
+- `shoot_single_homotopy(...)` samples bend parameters around one mean in
+  the endpoint nullspace, scores the decoded batch (clearance, endpoint and
+  deviation terms), and updates the mean with exponential weights whose
+  temperature targets an effective sample size. It averages within one
+  homotopy class only; seed each class (for example
+  `homotopy_seed(basis, "ry", +0.1)` and `-0.1`) with a separate call.
+  The best sample is then polished with `bend_to_clearance`, so endpoints
+  are exact.
+- `SphereESDF(spheres)` is a reference signed-distance field. Any callable
+  `esdf(points) -> (phi, grad)` works.
+
+```python
+import numpy as np
+from dhb_xr.encoder.dhb_dr import encode_dhb_dr
+from dhb_xr.core.types import EncodingMethod
+from dhb_xr.optimization import SphereESDF, bend_to_clearance
+
+enc = encode_dhb_dr(positions, quaternions, method=EncodingMethod.POSITION,
+                    use_default_initial_frames=False)
+lin = enc["linear_motion_invariants"][:-1]          # L rows -> L + 1 positions
+frame0 = enc["linear_frame_initial"][:3, :3]
+esdf = SphereESDF(np.array([[0.3, 0.04, 0.0, 0.05]]))  # rows [cx, cy, cz, r]
+
+res = bend_to_clearance(lin, positions[0], frame0, esdf, safety_margin_m=0.02)
+print(res.converged, res.min_clearance_m, res.endpoint_error_m)
+```
+
+With `backend="auto"` the exact Jacobians come from a CasADi graph built by
+`export_casadi_decode.build_bend_function(samples, basis)`, which maps
+`theta` to positions, the endpoint `[p_N, t_N, y_N]`, its Jacobian and
+the position Jacobian. Without CasADi a batched NumPy decoder with central
+differences is used. These solvers are local: they find a clearance-feasible
+path near the demo or near a class seed, and they do not check robot links,
+joint limits or reachability.
+
+`generate_trajectory(..., enable_collision_constraints=True)` raises
+`NotImplementedError`: no trajectory backend enforces obstacles. Generate the
+trajectory first, then bend it with the functions above.
+
 ## API Surface
 
 Public facade:
@@ -110,3 +165,11 @@ CusADi path:
 - `dhb_xr.optimization.cusadi_solver.CusadiTrajectoryOptimizer`
 - `dhb_xr.optimization.cusadi_solver.batched_decode_dhb_dr`
 - `dhb_xr.optimization.build_cusadi_decode.build_cusadi_decode_libraries`
+
+Bending and shooting:
+
+- `dhb_xr.optimization.bend_to_clearance`
+- `dhb_xr.optimization.shoot_single_homotopy`
+- `dhb_xr.optimization.homotopy_seed`
+- `dhb_xr.optimization.BendBasis`, `BendResult`, `ShootResult`, `SphereESDF`
+- `dhb_xr.optimization.export_casadi_decode.build_bend_function`

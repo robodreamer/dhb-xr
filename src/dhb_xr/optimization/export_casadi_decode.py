@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+from functools import lru_cache
 
 try:
     import casadi as ca
@@ -137,6 +138,90 @@ def build_linear_decode_casadi(samples: int = DEFAULT_DECODE_SAMPLES):
         f"fn_dhb_decode_linear_{samples}",
         [linear_invariants, init_pos, init_rot],
         [ca.horzcat(*positions).T],
+    )
+
+
+def build_bend_function(samples: int, basis=None):
+    """
+    Build the CasADi graph for endpoint-nullspace bending of linear invariants.
+
+    The bend parameter ``theta`` (``p = K * len(basis.channels)``) acts on the
+    demo invariants through the clamped B-spline basis of
+    :class:`dhb_xr.optimization.nullspace_bender.BendBasis` (``log_m`` scales
+    step lengths; ``rx``/``ry``/``rz`` add to the Euler angles). The graph is
+    built once per ``(samples, basis)`` and cached.
+
+    Inputs:
+        theta (p,), m0 (samples - 1,), ang0 (3 * (samples - 1),) rows
+        ``[rx, ry, rz]`` concatenated, p0 (3,), R0 (9,) column-major (pass
+        ``R.flatten(order="F")``).
+
+    Outputs:
+        positions (samples, 3); end (9,) = ``[p_N, t_N, y_N]`` where ``t_N`` and
+        ``y_N`` are the x and y columns of the frame that placed the final
+        position; J_end (9, p) = d end / d theta; dP_dtheta (3 * samples, p)
+        with row ``3 * k + j`` holding d positions[k, j] / d theta.
+    """
+    from dhb_xr.optimization.nullspace_bender import BendBasis
+
+    if basis is None:
+        basis = BendBasis()
+    return _build_bend_function_cached(int(samples), basis)
+
+
+@lru_cache(maxsize=16)
+def _build_bend_function_cached(samples: int, basis):
+    from dhb_xr.optimization.nullspace_bender import bspline_basis
+
+    if ca is None:
+        raise RuntimeError("casadi is required: pip install dhb_xr[optimization]")
+    if samples < 3:
+        raise ValueError("samples must be at least 3")
+    controls = samples - 1
+    n_knots = basis.knots_per_channel
+    p = basis.num_params
+    bmat = ca.DM(bspline_basis(controls, n_knots, basis.degree))
+
+    theta = ca.SX.sym("theta", p)
+    m0 = ca.SX.sym("m0", controls)
+    ang0 = ca.SX.sym("ang0", controls * 3)
+    p0 = ca.SX.sym("p0", 3)
+    rot0 = ca.SX.sym("R0", 9)
+
+    deltas = {}
+    for c, name in enumerate(basis.channels):
+        deltas[name] = bmat @ theta[c * n_knots : (c + 1) * n_knots]
+
+    frame = ca.reshape(rot0, 3, 3)
+    pos = p0
+    positions = [pos]
+    arrival = frame
+    for i in range(controls):
+        m_i = m0[i]
+        if "log_m" in deltas:
+            m_i = m_i * ca.exp(deltas["log_m"][i])
+        angles = []
+        for j, name in enumerate(("rx", "ry", "rz")):
+            a = ang0[3 * i + j]
+            if name in deltas:
+                a = a + deltas[name][i]
+            angles.append(a)
+        pos = pos + frame[:, 0] * m_i
+        positions.append(pos)
+        arrival = frame
+        frame = frame @ _euler_to_rot_casadi(ca.vertcat(*angles))
+
+    pos_mat = ca.horzcat(*positions).T
+    end = ca.vertcat(pos, arrival[:, 0], arrival[:, 1])
+    jac_end = ca.jacobian(end, theta)
+    pos_flat = ca.reshape(pos_mat.T, 3 * samples, 1)
+    dpos = ca.jacobian(pos_flat, theta)
+    return ca.Function(
+        f"fn_dhb_bend_{samples}_k{n_knots}",
+        [theta, m0, ang0, p0, rot0],
+        [pos_mat, end, jac_end, dpos],
+        ["theta", "m0", "ang0", "p0", "R0"],
+        ["positions", "end", "J_end", "dP_dtheta"],
     )
 
 

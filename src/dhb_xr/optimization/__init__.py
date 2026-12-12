@@ -6,10 +6,37 @@ import numpy as np
 
 from dhb_xr.core.types import DHBMethod
 from dhb_xr.optimization.casadi_solver import (
+    _reject_collision_constraints,
+)
+from dhb_xr.optimization.casadi_solver import (
     generate_trajectory as generate_trajectory_ipopt,
 )
+from dhb_xr.optimization.nullspace_bender import (
+    BendBasis,
+    BendResult,
+    ShootResult,
+    SphereESDF,
+    apply_bend,
+    bend_to_clearance,
+    decode_linear_positions,
+    homotopy_seed,
+    shoot_single_homotopy,
+)
 
-__all__ = ["generate_trajectory", "generate_trajectory_ipopt", "get_optimizer"]
+__all__ = [
+    "generate_trajectory",
+    "generate_trajectory_ipopt",
+    "get_optimizer",
+    "BendBasis",
+    "BendResult",
+    "ShootResult",
+    "SphereESDF",
+    "apply_bend",
+    "bend_to_clearance",
+    "decode_linear_positions",
+    "homotopy_seed",
+    "shoot_single_homotopy",
+]
 
 try:
     from dhb_xr.optimization.relational_fatrop import (
@@ -151,8 +178,13 @@ def generate_trajectory(
     default dhb_xr cache. Optimizer fallback never
     falls back to the slower IPOPT/interpolation path unless ``allow_fallback=True``
     is explicitly set.
+
+    ``enable_collision_constraints=True`` raises ``NotImplementedError`` on
+    every backend: no backend enforces obstacles. Bend the result with
+    ``bend_to_clearance`` or ``shoot_single_homotopy`` instead.
     """
 
+    _reject_collision_constraints(enable_collision_constraints)
     backend = backend.lower()
     if backend not in {"auto", "fatrop", "ipopt", "casadi", "cusadi", "interpolation"}:
         raise ValueError("backend must be auto, fatrop, ipopt, casadi, cusadi, or interpolation")

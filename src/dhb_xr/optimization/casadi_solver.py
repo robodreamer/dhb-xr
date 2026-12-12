@@ -69,6 +69,18 @@ def _rot_to_rvec_casadi(R):
     return ca.vertcat(rx, ry, rz)
 
 
+def _reject_collision_constraints(enable_collision_constraints: bool) -> None:
+    """Fail fast instead of silently ignoring a collision request."""
+    if enable_collision_constraints:
+        raise NotImplementedError(
+            "enable_collision_constraints is not implemented by the trajectory "
+            "NLP and was previously ignored. Generate the trajectory without it, "
+            "then bend the linear invariants away from obstacles with "
+            "dhb_xr.optimization.bend_to_clearance (endpoint-exact) or "
+            "shoot_single_homotopy."
+        )
+
+
 def generate_trajectory(
     pos_data: np.ndarray,
     quat_data: np.ndarray,
@@ -105,10 +117,17 @@ def generate_trajectory(
         weights: Weights for invariant terms (default: equal)
         use_casadi: Use CasADi NLP solver if available
         verbose: Print solver output
+        enable_collision_constraints: Not implemented by this NLP. Passing
+            ``True`` raises ``NotImplementedError``; bend the adapted
+            invariants with ``dhb_xr.optimization.bend_to_clearance`` instead.
 
     Returns:
         Dict with adapted_pos_data, adapted_quat_data, invariants, etc.
+
+    Raises:
+        NotImplementedError: If ``enable_collision_constraints`` is true.
     """
+    _reject_collision_constraints(enable_collision_constraints)
     # Resample demo
     pos_orig, quat_orig, rvec_orig, pos_resample, quat_resample, rvec_resample = resample_and_smooth(
         pos_data, quat_data, traj_length, smoothing
