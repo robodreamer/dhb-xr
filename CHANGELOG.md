@@ -21,11 +21,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`double_reflection_position_trajectory_frame`); the legacy label is kept
   for opt-in and unlabeled payloads. Invariant rows per trajectory drop from
   N + 2 to N in the default mode.
+- `FatropTrajectoryGenerator` now defaults `w_smoothness` to `0.0`. The
+  smoothness objective was never implemented, so the previous default of
+  `0.01` had no effect; behavior for default callers is unchanged.
 
 ### Fixed
 - The trajectory-relative initial angular frame is now orthonormal when the
   first two rotation increments share an axis that is not orthogonal to the
   world y axis; previously such frames could not be passed back to the decoder.
+- `ConstrainedTrajectoryGenerator.add_sphere_obstacle` now raises
+  `NotImplementedError` instead of storing obstacles that the solver silently
+  ignored. The generator state is unchanged when it raises.
+- A non-zero `w_smoothness` on the FATROP generator now raises
+  `NotImplementedError` instead of being silently ignored.
+
+### Documentation
+- Documented the FATROP guard rails, the primal-only warm start for
+  `compile_repeated_solve=True`, the relational-anchor requirement, and the
+  unused `dt` parameter and cost-only angular invariants (`u_ang`) in the
+  solver docstrings and the experimental validation notes.
 
 ## [0.5.0] - 2026-08-09
 

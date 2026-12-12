@@ -31,7 +31,20 @@ RegularizationMode = Literal["dhb", "cartesian"]
 
 
 class PersistentRelationalFatropRetargeter:
-    """Reuse one parameterized FATROP graph across relational retarget requests."""
+    """Reuse one parameterized FATROP graph across relational retarget requests.
+
+    The graph is built once with ``enable_relational_anchors=True`` and
+    ``compile_repeated_solve=True``. The relational anchor parameters are what
+    the compiled solve function exposes, so ``compile_repeated_solve=True``
+    cannot be used without anchors (``FatropTrajectoryGenerator`` raises
+    ``ValueError``).
+
+    The warm start is primal only (positions, frame columns, and controls from
+    the boundary-adjusted reference); no dual variables are carried between
+    requests, and every ``generate`` call still runs a full interior-point
+    solve. The angular invariants are not part of the OCP dynamics, so only the
+    linear-path representation is solved.
+    """
 
     def __init__(
         self,

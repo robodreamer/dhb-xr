@@ -352,12 +352,12 @@ print(f"Solved in {result['solve_time']*1000:.1f} ms")
 
 **Use cases:**
 - Real-time MPC (100+ Hz replanning)
-- Constrained trajectory generation (obstacles, joint limits)
+- Boundary-pose (start/goal) adaptation of a demonstrated path (obstacle and joint-limit constraints are not implemented yet)
 - Online trajectory adaptation
 
 **CusADi vs Fatrop:**
 - CusADi: Best for **batch evaluation** (1000 trajectories in 2ms)
-- Fatrop: Best for **single optimization** with constraints (5-10ms)
+- Fatrop: Best for **single optimization** with boundary-pose constraints (5-10ms)
 
 ### C++ extension (optional)
 

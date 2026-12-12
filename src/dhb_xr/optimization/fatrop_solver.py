@@ -13,9 +13,19 @@ Note: First solve includes JIT compilation (~500ms). Reuse the generator
 object for subsequent solves to get the speedup benefit.
 
 Use cases:
-    - Constrained trajectory generation (joint limits, obstacles)
-    - Real-time MPC for trajectory tracking
-    - Online trajectory adaptation with constraints
+    - Boundary-pose (start/goal) adaptation of a demonstrated DHB path
+    - Persistent, parameterized re-solves with relational position anchors
+      (see ``compile_repeated_solve``)
+
+Current limitations (these fail fast instead of being silently ignored):
+    - Obstacle / path constraints are not implemented.
+      ``ConstrainedTrajectoryGenerator.add_sphere_obstacle`` raises
+      ``NotImplementedError``.
+    - The smoothness objective is not implemented. A non-zero
+      ``w_smoothness`` raises ``NotImplementedError``.
+    - The angular invariants ``u_ang`` are not part of the dynamics, so
+      orientation is not solved by the OCP (see
+      ``FatropTrajectoryGenerator``).
 
 Setup:
     pip install rockit-meco
@@ -237,7 +247,17 @@ class FatropTrajectoryGenerator:
     - States: position (3), rotation matrix (9)
     - Controls: DHB invariants (4 for linear, 4 for angular)
     - Objective: minimize deviation from demo invariants
-    - Constraints: boundary poses, optional obstacle avoidance
+    - Constraints: boundary poses (obstacle avoidance is not implemented)
+
+    Limitations:
+        - ``u_ang`` appears only in the cost (``u_ang - u_ang_demo``) and never
+          in the dynamics, so it is free and simply reproduces
+          ``demo_ang_invariants``. The OCP does not solve for orientation;
+          ``R_end`` pins the linear moving frame, not the tool orientation.
+        - The internal ``dt`` parameter is held at ``1/N`` and is unused by
+          the dynamics and objective.
+        - ``w_smoothness`` is not implemented (non-zero raises
+          ``NotImplementedError``).
 
     Example:
         >>> generator = FatropTrajectoryGenerator(N=50)
@@ -259,7 +279,7 @@ class FatropTrajectoryGenerator:
         w_anchor_position: float = 1.0e8,
         enable_relational_anchors: bool = False,
         compile_repeated_solve: bool = False,
-        w_smoothness: float = 0.01,
+        w_smoothness: float = 0.0,
         max_iters: int = 300,
         verbose: bool = False,
     ):
@@ -270,9 +290,32 @@ class FatropTrajectoryGenerator:
             N: Number of discretization steps
             use_fatrop: If True, use Fatrop solver. If False, use IPOPT.
             w_invariants: Weight for invariant tracking objective
-            w_smoothness: Weight for smoothness objective
+            w_path: Weight for staying close to the boundary-adjusted
+                position reference.
+            w_anchor_position: Weight for intermediate position anchors
+                (only used when ``enable_relational_anchors=True``).
+            enable_relational_anchors: Expose a per-stage position anchor
+                parameter and 0/1 mask that ``generate`` accepts through
+                ``anchor_positions`` / ``anchor_mask``.
+            compile_repeated_solve: Compile the OCP once into a CasADi
+                function for repeated solves. Requires
+                ``enable_relational_anchors=True`` (the compiled function
+                exposes the anchor parameters) and raises ``ValueError``
+                otherwise. The warm start is primal only (positions, frame
+                columns, and controls); no dual variables are passed, and
+                every call still runs a full interior-point solve.
+            w_smoothness: Reserved. A smoothness objective is not
+                implemented, so any non-zero value raises
+                ``NotImplementedError`` instead of being silently ignored.
+                Leave at the default ``0.0``.
             max_iters: Maximum solver iterations
             verbose: Print solver output
+
+        Raises:
+            ImportError: If Rockit / Fatrop are not installed.
+            ValueError: If ``compile_repeated_solve`` is set without
+                ``enable_relational_anchors``.
+            NotImplementedError: If ``w_smoothness`` is non-zero.
         """
         if not HAS_ROCKIT:
             raise ImportError(
@@ -287,8 +330,17 @@ class FatropTrajectoryGenerator:
         self.enable_relational_anchors = bool(enable_relational_anchors)
         self.compile_repeated_solve = bool(compile_repeated_solve)
         if self.compile_repeated_solve and not self.enable_relational_anchors:
-            raise ValueError("compile_repeated_solve currently requires relational anchors")
-        self.w_smoothness = w_smoothness
+            raise ValueError(
+                "compile_repeated_solve currently requires relational anchors; "
+                "pass enable_relational_anchors=True"
+            )
+        if w_smoothness != 0.0:
+            raise NotImplementedError(
+                "w_smoothness is not implemented: the smoothness objective is not "
+                "part of the OCP, so a non-zero weight would be silently ignored. "
+                "Leave w_smoothness at 0.0."
+            )
+        self.w_smoothness = 0.0
         self.max_iters = max_iters
         self.verbose = verbose
 
@@ -316,7 +368,10 @@ class FatropTrajectoryGenerator:
         u_ang = ocp.control(4)
 
         # === Parameters ===
-        dt = ocp.parameter(1)  # Time step
+        # `dt` is set to 1/N for compiled-function signature compatibility but
+        # does not enter the dynamics or the objective (time is normalized to
+        # [0, 1] and the invariants are per-step quantities).
+        dt = ocp.parameter(1)
 
         # Boundary conditions
         p_start = ocp.parameter(3)
@@ -395,11 +450,7 @@ class FatropTrajectoryGenerator:
             stage_objective += self.w_anchor_position * p_anchor_mask * ca.sumsqr(p - p_anchor)
         objective = ocp.sum(stage_objective, include_last=True)
 
-        # Optional smoothness regularization
-        if self.w_smoothness > 0:
-            # Add smoothness term on invariant changes
-            pass  # Rockit handles this naturally with the control parameterization
-
+        # No smoothness term: a non-zero `w_smoothness` is rejected in __init__.
         ocp.add_objective(objective)
 
         # === Solver setup ===
@@ -700,12 +751,13 @@ class FatropTrajectoryGenerator:
 
 class ConstrainedTrajectoryGenerator(FatropTrajectoryGenerator):
     """
-    Extended trajectory generator with obstacle avoidance constraints.
+    Placeholder for obstacle-avoidance trajectory generation.
 
-    Example:
-        >>> generator = ConstrainedTrajectoryGenerator(N=50)
-        >>> generator.add_sphere_obstacle(center=[0.5, 0, 0], radius=0.1)
-        >>> result = generator.generate(...)
+    Obstacle constraints are **not implemented**: the OCP is never rebuilt
+    with path constraints. ``add_sphere_obstacle`` therefore raises
+    ``NotImplementedError`` rather than storing obstacles that the solver
+    would silently ignore. Without obstacles this class behaves exactly like
+    ``FatropTrajectoryGenerator``.
     """
 
     def __init__(self, *args, **kwargs):
@@ -713,23 +765,31 @@ class ConstrainedTrajectoryGenerator(FatropTrajectoryGenerator):
         super().__init__(*args, **kwargs)
 
     def add_sphere_obstacle(self, center: np.ndarray, radius: float):
-        """Add a spherical obstacle to avoid."""
-        self.obstacles.append(
-            {
-                "type": "sphere",
-                "center": np.array(center),
-                "radius": radius,
-            }
-        )
-        # Rebuild OCP with new constraint
-        self._rebuild_with_obstacles()
+        """Add a spherical obstacle to avoid.
 
-    def _rebuild_with_obstacles(self):
-        """Rebuild OCP with obstacle constraints."""
-        # For now, just store obstacles - full implementation would
-        # add path constraints to the OCP
-        # ocp.subject_to(ca.sumsqr(p - center) >= radius**2)
-        pass
+        Raises:
+            NotImplementedError: Always. Obstacle constraints are not
+                implemented, and the generator state is left unchanged.
+        """
+        obstacle = {
+            "type": "sphere",
+            "center": np.array(center),
+            "radius": radius,
+        }
+        # Commit only after the rebuild succeeds, so a failed call never
+        # leaves an obstacle that the solver would silently ignore.
+        pending = [*self.obstacles, obstacle]
+        self._rebuild_with_obstacles(pending)
+        self.obstacles = pending
+
+    def _rebuild_with_obstacles(self, obstacles=None):
+        """Rebuild the OCP with obstacle path constraints (not implemented)."""
+        raise NotImplementedError(
+            "Obstacle constraints are not implemented for the FATROP generator: "
+            "the OCP is never rebuilt with path constraints, so obstacles would be "
+            "silently ignored. Use a planner that enforces obstacle clearance "
+            "instead of ConstrainedTrajectoryGenerator.add_sphere_obstacle."
+        )
 
     def clear_obstacles(self):
         """Remove all obstacles."""

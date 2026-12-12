@@ -85,6 +85,28 @@ Record the Git commit, dependency lock hash, OS/CPU/GPU, solver, warm-up policy,
 seed, sample horizon, and raw JSON alongside published numbers. Treat build
 latency separately from steady-state request latency.
 
+## FATROP solver guard rails
+
+The FATROP generators fail fast, rather than silently ignoring unsupported
+inputs. These are API-level guards covered by CPU-only tests; they do not add
+solver capability.
+
+| Input | Behavior | Why |
+| --- | --- | --- |
+| `ConstrainedTrajectoryGenerator.add_sphere_obstacle(...)` | Raises `NotImplementedError`; no obstacle is stored. | The OCP is never rebuilt with path constraints, so obstacles used to be stored and ignored. |
+| `FatropTrajectoryGenerator(w_smoothness=...)` | Default is now `0.0`; any non-zero value raises `NotImplementedError`. | No smoothness term exists in the objective, so the previous default of `0.01` had no effect. |
+| `compile_repeated_solve=True` without `enable_relational_anchors=True` | Raises `ValueError`. | The compiled solve function takes the relational-anchor parameters as inputs. |
+| `dt` parameter | Internal only; held at `1/N` and unused by the dynamics and objective. | Kept so the compiled-function signature is stable. |
+| `u_ang` (angular invariants) | Cost-only; reproduces the demo angular invariants. | It is not part of the dynamics, so orientation is not solved. `R_end` pins the linear moving frame, not the tool. |
+
+Persistent solves (`compile_repeated_solve=True`, used by
+`PersistentRelationalFatropRetargeter`) build the graph once and then reuse it.
+The warm start is **primal only**: positions, frame columns, and controls are
+seeded, but no dual variables are carried between requests, so every call still
+runs a full interior-point solve. Do not read build-once reuse as warm-started
+real-time latency; report build time and steady-state request latency
+separately, as in the claim matrix below.
+
 ## Claim-to-benchmark matrix
 
 | Claim | Required comparison | Primary metric | Necessary control |
