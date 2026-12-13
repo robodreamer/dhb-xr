@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
+### Migration / Behavior Changes
+- **Trajectory-relative initial frames by default.** `MotionDatabase`,
+  `PrimitiveMemory`, capsule descriptors
+  (`build_multiscale_dhb_descriptor`), and `BatchedTrajectoryOptimizer` now
+  encode with trajectory-relative initial frames, so each trajectory has `N`
+  invariant rows instead of `N + 2`. Artifacts saved in the legacy mode still
+  load and stay queryable; pass `use_default_initial_frames=True` to restore
+  the legacy identity-axis encoding.
+- **Retrieval ranks by roll-invariant distance by default** for
+  `MotionDatabase` (without FAISS) and `PrimitiveMemory`; pass
+  `retrieval_metric="l2"` to keep the previous ranking. Files saved without a
+  recorded metric load with `"l2"`.
+- **Silent no-ops now fail fast.** `add_sphere_obstacle`, a non-zero
+  `w_smoothness`, `compile_repeated_solve` without relational anchors, and
+  `generate_trajectory(enable_collision_constraints=True)` now raise explicit
+  errors instead of being silently ignored.
+
 ### Added
 - Roll-invariant retrieval for DHB-DR invariants:
   `dhb_xr.database.roll_invariant_distance` is the L2 distance minimized over
@@ -71,7 +90,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BimanualMotionPath`, `BimanualCandidatePair`, `BimanualCoupledSource`
   (single-path source to coupled pairs), `BimanualSkillCapsule`,
   `relative_pose_motion`, `coupled_arc_length` and `pose_errors`.
-
 - Obstacle-relative detour templates, an analytical arm proxy, and a typed
   handoff to a downstream whole-body certifier in `dhb_xr.optimization`.
   `collision_edge_frames` builds a local frame per blocked run from the
@@ -88,7 +106,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `select_homotopy_diverse_top_k` takes the best candidate per homotopy class
   and fills by score; `propose_detour_candidates` and `score_hand_path` tie
   the pieces together. NumPy only.
-
 - Persistent sphere obstacle slots, warm starts, and capped real-time updates
   for `PersistentRelationalFatropRetargeter` (development preview).
   `max_obstacles=K` (default `0`, no change) pre-allocates `K` slots whose
@@ -112,7 +129,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `generate(obstacle_centers=..., obstacle_radii=..., warm_start=...,
   max_iter=..., warm_start_mu_init=...)` and `reset_warm_start()` on the
   compiled path.
-
 - Closed-loop simulation benchmark `dhb_xr.benchmarks.closed_loop` and
   `examples/benchmark_closed_loop.py` (NumPy/SciPy only). Three policies run on
   identical seeded episodes with one shared tracker, 20 Hz noisy perception,
@@ -163,7 +179,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FatropTrajectoryGenerator` now defaults `w_smoothness` to `0.0`. The
   smoothness objective was never implemented, so the previous default of
   `0.01` had no effect; behavior for default callers is unchanged.
-
 - `FatropTrajectoryGenerator(compile_repeated_solve=True)` now calls
   CasADi's `nlpsol` directly on the transcribed problem instead of
   `Opti.to_function`; positions are bit-identical on seeded requests. Its
@@ -200,7 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each method wins and loses, and its limits in the experimental validation
   notes, and added a Benchmarks API page.
 
-## [0.5.0] - 2026-08-09
+## [0.5.0] - 2026-08-12
 
 ### Added
 - A responsive DHB-XR identity system with separate display, compact,

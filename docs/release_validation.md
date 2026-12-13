@@ -11,7 +11,7 @@ This page separates software correctness, component behavior, representation
 value, and physical-task evidence. Passing a lower layer is required but does
 not imply a higher one.
 
-## What the branch adds
+## What 0.6.0 adds
 
 | Change | User/research value | Evidence now | Release implication |
 | --- | --- | --- | --- |

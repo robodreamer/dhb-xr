@@ -18,6 +18,10 @@ This library implements the double-reflection (DHB-DR) and quaternion-relative (
 - **VLA support**: VQ-VAE/RVQ tokenization for streaming action representation
 - **Motion database**: Similarity search, DTW alignment, and retrieval
 - **Imitation learning**: Invariant-space and geodesic losses
+- **Noise-robust preprocessing** (0.6.0): Savitzky-Golay arc-length smoothing for DHB/DHB-TI encoding, plus SVD initial-frame estimation that keeps trajectory-relative encodings invariant when a path starts straight
+- **Curve bending and shooting** (0.6.0): endpoint-nullspace bending of DHB-DR invariants toward obstacle clearance, and invariant shooting within a single homotopy class
+- **Bimanual coupling** (0.6.0): split synchronized two-hand paths into an anchor path and the raw relative pose `T_L^-1 T_R` on a shared arc-length phase, and retarget both hands together
+- **Obstacle avoidance previews** (0.6.0): persistent sphere-obstacle slots with warm starts for FATROP retargeting, obstacle-relative detour templates with an analytical arm proxy and a typed top-K handoff to a downstream certifier, and a closed-loop simulation benchmark against spline and action-chunk baselines (development previews; kinematic simulation only)
 
 ## Installation
 
