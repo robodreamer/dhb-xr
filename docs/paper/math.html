@@ -227,7 +227,7 @@
       SE(3)-Invariant Trajectory Encoding via Rotation-Minimizing Frames
     </p>
     <p class="publication-authors" style="color: rgba(255,255,255,0.7); font-size: 0.95rem;">
-      Andy Park &nbsp;&middot;&nbsp; HUMANOID
+      Andy Park &nbsp;&middot;&nbsp; <a href="mailto:andypark.purdue@gmail.com" style="color: rgba(255,255,255,0.85);">andypark.purdue@gmail.com</a>
     </p>
 
     <div class="resource-buttons" style="margin-top: 1.5rem;">
@@ -242,6 +242,14 @@
       <a class="button is-dark is-small link-block" href="https://colab.research.google.com/github/robodreamer/dhb-xr/blob/main/notebooks/tutorial_dhb_basics.ipynb">
         <span class="icon"><i class="fas fa-book"></i></span>
         <span>Notebooks</span>
+      </a>
+      <a class="button is-dark is-small link-block" href="https://cursor.com/canvas/store-1bd0c6bb-63b5-4e70-91d0-3e3a5ddb4ea4/6dedc0bb-7c57-4e70-91d0-3e3a5ddb4ea4" target="_blank" rel="noopener">
+        <span class="icon"><i class="fas fa-wand-magic-sparkles"></i></span>
+        <span>Interactive Explainer</span>
+      </a>
+      <a class="button is-dark is-small link-block" href="assets/dhb_xr_technical_manuscript.pdf" target="_blank">
+        <span class="icon"><i class="fas fa-file-pdf"></i></span>
+        <span>Technical Manuscript (PDF)</span>
       </a>
     </div>
   </div>
@@ -268,6 +276,16 @@
           <a href="#diff-geom">7. Connections to Differential Geometry</a><br/>
           <a href="#numerical">8. Numerical Properties</a><br/>
         </div>
+        <div class="column is-half">
+          <a href="#noise-robust">9. Noise-Robust Smoothing &amp; SVD Initial Frames</a><br/>
+          <a href="#roll-invariant">10. Roll-Invariant Retrieval Metric</a><br/>
+          <a href="#nullspace-bending">11. Endpoint-Nullspace Bending &amp; Shooting</a><br/>
+        </div>
+        <div class="column is-half">
+          <a href="#detour-arm">12. Detour Templates &amp; Arm Proxy</a><br/>
+          <a href="#bimanual">13. Bimanual Relative-Pose Coupling</a><br/>
+          <a href="#closed-loop">14. Closed-Loop Kinematic Benchmark</a><br/>
+        </div>
       </div>
     </div>
   </div>
@@ -292,8 +310,10 @@
       </p>
       <p>
         Concretely, given a sequence of $N$ Cartesian waypoints $\{\mathbf{p}_i\}_{i=0}^{N-1} \in \mathbb{R}^3$,
-        DHB-XR produces a sequence of $N-2$ invariant 4-tuples $(m_i, \varphi_x, \varphi_y, \varphi_z)$ that
-        encode the magnitude of each step and the frame rotation between consecutive steps.
+        DHB-XR produces a sequence of invariant 4-tuples $(m_i, \varphi_x, \varphi_y, \varphi_z)$ that
+        encode the magnitude of each step and the frame rotation between consecutive steps:
+        $N$ rows with the default <strong>trajectory-relative initial frames</strong>, or $N+2$ rows in the
+        legacy identity-axis mode (<code>use_default_initial_frames=True</code>); see &sect;3.2.
         Applying any rigid-body transform $T \in \mathrm{SE}(3)$ to the input trajectory produces
         <strong>exactly the same invariants</strong>, bit-for-bit identical in double precision.
       </p>
@@ -480,8 +500,12 @@
           \mathbf{h}_i = (m_i,\; \varphi_x^{(i)},\; \varphi_y^{(i)},\; \varphi_z^{(i)}) \in \mathbb{R}^4
           $$
         </div>
-        <p>A trajectory of $N$ waypoints yields $N-2$ invariant tuples
-        (the first two points define the initial frame and are consumed).</p>
+        <p>Row count depends on the initial-frame gauge. With <strong>trajectory-relative initial frames</strong>
+        (the default since v0.6.0 for <code>MotionDatabase</code>, <code>PrimitiveMemory</code>, capsule descriptors,
+        and <code>BatchedTrajectoryOptimizer</code>), $F_0$ is built from the trajectory itself and a trajectory of
+        $N$ waypoints yields <strong>$N$ invariant rows</strong>, every one of them unchanged by a rigid world transform.
+        The legacy mode (<code>use_default_initial_frames=True</code>) starts from identity axes and yields
+        <strong>$N+2$ rows</strong>; artifacts saved in that mode still load and remain queryable.</p>
       </div>
 
       <div class="theorem-box">
@@ -594,24 +618,52 @@
         an exact rigid translation of the original.
       </p>
 
-      <h4>4.3 Constrained Adaptation via NLP</h4>
+      <h4 id="constrained-adaptation">4.3 Constrained Adaptation via FATROP</h4>
       <p>
-        For more complex adaptations (obstacle avoidance, via-point constraints, orientation targets),
-        we formulate a nonlinear program (NLP) over the initial conditions:
+        For obstacle-aware adaptation, the public FATROP retargeter solves a multiple-shooting optimal control
+        problem whose <strong>controls are the invariants</strong> $\mathbf{u}_i$ and whose <strong>states are the
+        shooting poses</strong> $\mathbf{p}_i$, with the start and goal pinned:
       </p>
       <div class="math-block">
         $$
-        \min_{\mathbf{p}_0', \mathbf{p}_1', F_0'} \;
-        \sum_i \|\mathbf{h}_i' - \mathbf{h}_i\|^2
+        \min_{\{\mathbf{u}_i\},\{\mathbf{p}_i\}} \;
+        J = w_{\text{inv}} \sum_i \|\mathbf{u}_i - \mathbf{u}_i^{\text{demo}}\|^2
+          + w_{\text{path}} \sum_i \|\mathbf{p}_i - \mathbf{p}_i^{\text{ref}}\|^2
         \quad \text{s.t.} \quad
-        g(\{\mathbf{p}_j'\}) \leq 0
+        \mathbf{p}_{i+1} = f(\mathbf{p}_i, \mathbf{u}_i),\;\;
+        \mathbf{p}_0 = \mathbf{p}_{\text{start}},\;\; \mathbf{p}_N = \mathbf{p}_{\text{goal}}
         $$
       </div>
       <p>
-        where $g$ encodes obstacle avoidance or workspace constraints. Since the invariants are smooth
-        functions of the initial conditions, this NLP is well-conditioned and solvable with standard
-        tools (Fatrop, CasADi, IPOPT).
+        <code>regularization="dhb"</code> uses the invariant term and <code>"cartesian"</code> the path term.
+        Obstacles are <strong>persistent sphere slots</strong> (development preview): <code>max_obstacles=K</code>
+        pre-allocates $K$ slots whose centers $\mathbf{c}_j$, radii $r_j$ and active flags are OCP parameters, so
+        obstacles can be added, moved or removed without rebuilding the graph. With obstacles active the step lengths
+        are bounded and every sample keeps a half-step margin,
       </p>
+      <div class="math-block">
+        $$
+        m_i \le L, \qquad \|\mathbf{p}_i - \mathbf{c}_j\| \ge r_j + \tfrac{L}{2},
+        \qquad L = 1.5 \cdot \max_i \|\Delta \mathbf{p}_i^{\text{ref}}\|,
+        $$
+      </div>
+      <p>
+        so the whole piecewise-linear path, not just its samples, clears each sphere.
+        Cold requests with obstacles seed from the obstacle-free solution on the same graph;
+        <code>warm_start=True</code> seeds from the previous <em>primal</em> solution (CasADi's FATROP plugin
+        does not consume the multipliers), which was 2.3&ndash;3.8&times; faster than cold solves on CPU.
+        <code>rti_iterations</code> caps the solver at a few iterations for bounded-latency preview updates
+        (2.4&ndash;4.0 ms), which are usually <em>not</em> converged.
+      </p>
+      <div class="theorem-box">
+        <div class="thm-title">Fail-fast guards</div>
+        <p>
+          Options that used to be silent no-ops now raise: <code>add_sphere_obstacle</code> on the generic constrained
+          generator, a non-zero <code>w_smoothness</code>, <code>compile_repeated_solve</code> without relational anchors,
+          and <code>generate_trajectory(enable_collision_constraints=True)</code>. A result's <code>success</code> means the
+          solver converged <em>and</em> every constraint row is within <code>feasibility_tol</code>.
+        </p>
+      </div>
     </div>
   </div>
 </section>
@@ -822,6 +874,14 @@
         independent of the base-point gauge: applying $T \in \mathrm{SE}(3)$ changes the section
         ($F_i \mapsto R \cdot F_i$) but not the connection ($\Delta R_i$ is unchanged).
       </p>
+      <p>
+        In the implementation, the gauge is fixed in one of two ways. The default <strong>trajectory-relative</strong>
+        gauge builds $F_0$ from the data (first displacement, or the SVD fit of &sect;9), so $F_0 \mapsto R F_0$ under a
+        rigid transform and all $N$ rows, including the first linear row, are invariant. The legacy identity-axis gauge
+        fixes $F_0 = I$ and adds two boundary rows ($N+2$ in total) that carry the world orientation. One residual freedom
+        remains in the trajectory-relative gauge: the <strong>roll</strong> about $\mathbf{x}_0$, which is poorly determined
+        on straight or noisy starts and is factored out by the retrieval metric of &sect;10.
+      </p>
     </div>
   </div>
 </section>
@@ -884,17 +944,260 @@
 
 
 <!-- ════════════════════════════════════════════════════════════ -->
+<!--  9. NOISE-ROBUST SMOOTHING & SVD INITIAL FRAMES              -->
+<!-- ════════════════════════════════════════════════════════════ -->
+<section class="section" id="noise-robust" style="background: #f8fafc;">
+  <div class="container" style="max-width: 860px;">
+    <h2 class="section-title">9. Noise-Robust Arc-Length Smoothing &amp; SVD Initial Frames</h2>
+    <p class="section-subtitle">Keeping the progress variable and the initial gauge honest under sensor noise</p>
+    <div class="content">
+      <h4>9.1 Noise Estimate</h4>
+      <p>Second differences of white position noise have variance $6\sigma^2$, so a robust (MAD) estimate pooled over the axes is</p>
+      <div class="math-block">
+        $$
+        \hat{\sigma} = \frac{1.4826 \cdot \operatorname{median}_i \big|\Delta^2 \mathbf{p}_i - \operatorname{median}(\Delta^2 \mathbf{p})\big|}{\sqrt{6}}
+        $$
+      </div>
+      <h4>9.2 Smoothing Before Arc Length</h4>
+      <p>
+        The arc length of a raw noisy polyline is biased long. Positions are smoothed with a Savitzky&ndash;Golay filter and
+        orientations on $\mathrm{SO}(3)$ first; arc length is then measured on the smoothed curve and the poses are resampled
+        uniformly in it (cubic spline for positions, SLERP for orientations). A step that keeps the noise-induced direction
+        error per step below an angular tolerance is
+      </p>
+      <div class="math-block">
+        $$
+        \Delta s = \max\!\left(\frac{L}{M-1},\; \frac{\sqrt{12}\,\sigma_{\text{eff}}}{\varepsilon_{\text{ang}}}\right),
+        \qquad \varepsilon_{\text{ang}} = 0.05\ \text{rad},
+        $$
+      </div>
+      <p>where $L$ is the smoothed arc length, $M$ the number of output knots and $\sigma_{\text{eff}}$ the residual noise after smoothing.
+      API: <code>estimate_noise_sigma</code>, <code>savgol_smooth_trajectory</code>, <code>smooth_and_resample_by_arclength</code>
+      and <code>savgol_window</code> on the DHB-TI encoders (all opt-in).</p>
+      <h4>9.3 SVD Initial Frame</h4>
+      <p>The first $w = 8$ samples (window doubled over nearly straight starts) are centered and decomposed:</p>
+      <div class="math-block">
+        $$
+        X = \begin{bmatrix} \mathbf{p}_0 - \bar{\mathbf{p}} \\ \vdots \\ \mathbf{p}_{w-1} - \bar{\mathbf{p}} \end{bmatrix} = U \Sigma V^\top,
+        \qquad
+        \mathbf{x}_0 = \operatorname{sign}(\mathbf{v}_1 \cdot \Delta\mathbf{p})\, \mathbf{v}_1,\;\;
+        \mathbf{z}_0 = \operatorname{sign}\big(\mathbf{v}_3 \cdot (\mathbf{d}_a \times \mathbf{d}_b)\big)\, \mathbf{v}_3,\;\;
+        \mathbf{y}_0 = \mathbf{z}_0 \times \mathbf{x}_0
+        $$
+      </div>
+      <p>
+        $\mathbf{x}_0$ is signed toward the net displacement and the plane normal $\mathbf{z}_0$ by the turning direction of the
+        half-window chords $\mathbf{d}_a, \mathbf{d}_b$. In <code>encode_dhb_dr(..., initial_frame_method="svd")</code> the
+        $x$ axis is kept on the first displacement so decoding stays exact, and the SVD plane only sets the roll.
+        Every sign comes from the data, so the frame becomes $R F_0$ under any rigid transform.
+      </p>
+    </div>
+  </div>
+</section>
+
+
+<!-- ════════════════════════════════════════════════════════════ -->
+<!--  10. ROLL-INVARIANT RETRIEVAL METRIC                         -->
+<!-- ════════════════════════════════════════════════════════════ -->
+<section class="section" id="roll-invariant">
+  <div class="container" style="max-width: 860px;">
+    <h2 class="section-title">10. Roll-Invariant Retrieval Metric</h2>
+    <p class="section-subtitle">Factoring out the one gauge freedom the data cannot pin down</p>
+    <div class="content">
+      <p>
+        Rotating the initial $y$ axis by $\varphi$ about $\mathbf{x}$ rotates every transported frame by $\varphi$, so each relative
+        rotation becomes $R_x(-\varphi)\, R_{\text{rel}}\, R_x(\varphi)$: in rotation-vector form $r_x$ is unchanged and $(r_y, r_z)$
+        turns by $\varphi$. Writing $z_i = r_{y,i} + \mathrm{i}\, r_{z,i}$, the distance minimized over one constant roll per block is
+      </p>
+      <div class="math-block">
+        $$
+        d^2(U, V) = \sum_i |\Delta m_i|^2 + |\Delta r_{x,i}|^2 + \big|z^U_i - e^{\mathrm{i}\varphi^*} z^V_i\big|^2,
+        \qquad
+        e^{\mathrm{i}\varphi^*} = \frac{\langle z^V, z^U \rangle}{|\langle z^V, z^U \rangle|}
+        $$
+      </div>
+      <p>
+        a closed-form 2-D Procrustes. It is symmetric, zero for identical sequences, and unchanged by a constant roll of either
+        gauge, while step lengths, bend magnitudes and torsion still count. It is the default ranking for
+        <code>MotionDatabase</code> (without FAISS) and <code>PrimitiveMemory</code> (<code>retrieval_metric="l2"</code> restores
+        the previous ranking). On 12 path classes under random SE(3) moves with Savitzky&ndash;Golay smoothing, rotated top-1
+        retrieval at $\sigma = 2$ mm rises from 87.3% to <strong>100%</strong> (600 queries), and clean retrieval stays at 100%.
+      </p>
+    </div>
+  </div>
+</section>
+
+
+<!-- ════════════════════════════════════════════════════════════ -->
+<!--  11. ENDPOINT-NULLSPACE BENDING & SHOOTING                   -->
+<!-- ════════════════════════════════════════════════════════════ -->
+<section class="section" id="nullspace-bending" style="background: #f8fafc;">
+  <div class="container" style="max-width: 860px;">
+    <h2 class="section-title">11. Endpoint-Nullspace Curve Bending &amp; Single-Homotopy Shooting</h2>
+    <p class="section-subtitle">Reshaping a demo in invariant space without moving its endpoint</p>
+    <div class="content">
+      <h4>11.1 Bend Parameterization</h4>
+      <p>
+        A clamped cubic B-spline basis $B$ with $K = 6$&ndash;$8$ functions per channel ($p = 3K = 18$&ndash;$24$ parameters)
+        bends log step length and the two transverse angles; $r_x$ stays fixed:
+      </p>
+      <div class="math-block">
+        $$
+        m_i(\theta) = \bar{m}_i \exp\!\big(B_i \theta_m\big), \qquad
+        r_{y,i} = \bar{r}_{y,i} + B_i \theta_y, \qquad
+        r_{z,i} = \bar{r}_{z,i} + B_i \theta_z
+        $$
+      </div>
+      <h4>11.2 Endpoint Nullspace</h4>
+      <p>The rank-5 endpoint residual pins the final position and travel direction:</p>
+      <div class="math-block">
+        $$
+        \mathbf{e}(\theta) = \begin{bmatrix} \mathbf{p}_N(\theta) - \mathbf{p}^* \\ w_t\, (\mathbf{t}^* \times \mathbf{t}_N(\theta)) \end{bmatrix}
+        $$
+      </div>
+      <p>
+        Each step solves a KKT system that moves within the nullspace of $J_e = \partial \mathbf{e}/\partial\theta$ toward more
+        obstacle clearance (trust radius $\Delta \approx 0.3$), followed by Gauss&ndash;Newton corrections that restore
+        $\mathbf{e} = 0$. The start pose, first segment, twist and orientation invariants are unchanged
+        (<code>bend_to_clearance</code>).
+      </p>
+      <h4>11.3 Single-Homotopy Shooting</h4>
+      <p>
+        <code>shoot_single_homotopy</code> samples bends $\theta^{(k)} = \bar{\theta}_h + \varepsilon^{(k)}$ around one homotopy-class
+        seed, scores them with clearance, endpoint, regularization and arm terms $S_k$, and updates the class mean with
+      </p>
+      <div class="math-block">
+        $$
+        w_k \propto \exp\!\left(-\frac{S_k - \min_j S_j}{\lambda}\right),
+        $$
+      </div>
+      <p>where the temperature $\lambda$ is set by bisection to hit a target effective sample size; the best sample is then polished
+      to an exact endpoint.</p>
+    </div>
+  </div>
+</section>
+
+
+<!-- ════════════════════════════════════════════════════════════ -->
+<!--  12. DETOUR TEMPLATES & ARM PROXY                            -->
+<!-- ════════════════════════════════════════════════════════════ -->
+<section class="section" id="detour-arm">
+  <div class="container" style="max-width: 860px;">
+    <h2 class="section-title">12. Detour Templates &amp; Analytical Arm Proxy</h2>
+    <p class="section-subtitle">Obstacle-relative detours and a cheap whole-arm check before a certifier</p>
+    <div class="content">
+      <h4>12.1 Edge Frames and C<sup>2</sup> Detours</h4>
+      <p>
+        For each blocked run, <code>collision_edge_frames</code> builds a local frame $E = [\mathbf{t}\;\mathbf{b}\;\mathbf{n}]$ from the
+        entry-to-exit chord $\mathbf{t}$ and the ESDF normal $\mathbf{n}$. A detour adds a plateau offset along a template direction
+        $\mathbf{d} \in \{$<code>over</code>, <code>left</code>, <code>right</code>, <code>over_left</code>, <code>over_right</code>,
+        <code>under</code>$\}$ inside a padded window, ramped with the $C^2$ smootherstep
+      </p>
+      <div class="math-block">
+        $$
+        \mathbf{p}'(s) = \mathbf{p}(s) + h\, w(s)\, E\mathbf{d}, \qquad S(x) = 6x^5 - 15x^4 + 10x^3,
+        $$
+      </div>
+      <p>so endpoints and tangents are exact and the relative detour is identical under rigid transforms of path and obstacles.</p>
+      <h4>12.2 Analytical Arm Proxy</h4>
+      <p>
+        With shoulder $S$, wrist $W$, link lengths $L_1, L_2$, $d = \|W - S\|$ and $\mathbf{u} = (W - S)/d$, the elbow lies on the
+        swivel circle
+      </p>
+      <div class="math-block">
+        $$
+        a = \frac{L_1^2 - L_2^2 + d^2}{2d}, \qquad \rho = \sqrt{L_1^2 - a^2}, \qquad
+        E(\psi) = S + a\,\mathbf{u} + \rho\,(\cos\psi\,\mathbf{v} + \sin\psi\,\mathbf{w})
+        $$
+      </div>
+      <p>
+        <code>evaluate_arm_proxy</code> sweeps $\psi$, checks upper-arm and forearm capsules against the ESDF, and picks a smooth swivel
+        sequence. <code>select_homotopy_diverse_top_k</code> keeps the best candidate per homotopy class before filling by score, and
+        <code>CertifierHandoff</code> passes the top-K hand paths to a downstream whole-body certifier.
+      </p>
+    </div>
+  </div>
+</section>
+
+
+<!-- ════════════════════════════════════════════════════════════ -->
+<!--  13. BIMANUAL RELATIVE-POSE COUPLING                         -->
+<!-- ════════════════════════════════════════════════════════════ -->
+<section class="section" id="bimanual" style="background: #f8fafc;">
+  <div class="container" style="max-width: 860px;">
+    <h2 class="section-title">13. Bimanual Relative-Pose Coupling</h2>
+    <p class="section-subtitle">One anchor path plus a raw inter-hand pose</p>
+    <div class="content">
+      <p>Two synchronized hand paths are put on a coupled arc-length phase $s$ and split into the inter-hand relative pose and an anchor:</p>
+      <div class="math-block">
+        $$
+        T_{\text{rel}}(s) = T_L^{-1} T_R = \exp(\hat{\xi}), \qquad
+        T_M = T_L \exp(\hat{\xi}/2)
+        $$
+      </div>
+      <p>and both hands are reconstructed exactly from the anchor:</p>
+      <div class="math-block">
+        $$
+        T_L = T_M \exp(-\hat{\xi}/2), \qquad T_R = T_M \exp(+\hat{\xi}/2)
+        $$
+      </div>
+      <p>
+        The anchor can also be either hand or a held-object frame. $T_{\text{rel}}$ is world-invariant on its own and is stored
+        <strong>raw, never DHB-encoded</strong>; only the anchor path goes through the invariant pipeline.
+        <code>retarget_bimanual</code> carries the relative pose along a new anchor path, and <code>closed_chain</code> flags rigid
+        carries where $T_{\text{rel}}$ must stay constant.
+      </p>
+    </div>
+  </div>
+</section>
+
+
+<!-- ════════════════════════════════════════════════════════════ -->
+<!--  14. CLOSED-LOOP KINEMATIC SIMULATION BENCHMARK              -->
+<!-- ════════════════════════════════════════════════════════════ -->
+<section class="section" id="closed-loop">
+  <div class="container" style="max-width: 860px;">
+    <h2 class="section-title">14. Closed-Loop Kinematic Simulation Benchmark</h2>
+    <p class="section-subtitle">Retrieve &rarr; retarget &rarr; detour &rarr; track &rarr; re-plan, on identical seeded episodes</p>
+    <div class="content">
+      <p>
+        Three policies share one tracker, 20 Hz noisy perception, a time-scaling rule and a success predicate (10 mm, 5&deg;, no hand
+        or arm-proxy collision), over novel SE(3) poses, 0.6&ndash;1.6&times; speed shifts, static spheres, and pop-up or moving
+        spheres (3 seeds &times; 50 episodes per scenario; 600 episodes per policy).
+      </p>
+      <table class="table is-fullwidth is-striped" style="font-size: 0.9rem;">
+        <thead><tr><th>Success rate</th><th>DHB-XR stack</th><th>Spline baseline</th><th>Action-chunk baseline</th></tr></thead>
+        <tbody>
+          <tr><td>Overall (600)</td><td><strong>90.5%</strong></td><td>68.2%</td><td>56.5%</td></tr>
+          <tr><td>Static obstacles</td><td><strong>90.7%</strong></td><td>46.0%</td><td>9.3%</td></tr>
+          <tr><td>Moving / pop-up obstacles</td><td><strong>71.3%</strong></td><td>26.7%</td><td>16.7%</td></tr>
+        </tbody>
+      </table>
+      <p>All policies succeed in every obstacle-free episode; the stack's median re-plan latency is 26 ms.</p>
+      <div class="theorem-box">
+        <div class="thm-title">Scope</div>
+        <p>This is a <strong>kinematic</strong> closed-loop simulation with an analytical arm proxy
+        (<code>examples/benchmark_closed_loop.py</code>, NumPy/SciPy only). It is not a physics simulator, a real-robot
+        experiment, or a learned-policy result.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<!-- ════════════════════════════════════════════════════════════ -->
 <!--  BIBTEX                                                     -->
 <!-- ════════════════════════════════════════════════════════════ -->
 <section class="section">
   <div class="container" style="max-width: 860px;">
     <h2 class="section-title">BibTeX</h2>
-    <pre style="background: #1e293b; color: #e2e8f0; border-radius: 8px; padding: 1.25rem; font-size: 0.85rem; overflow-x: auto;"><code>@article{park2026dhbxr,
-  title   = {DHB-XR: SE(3)-Invariant Trajectory Encoding for
-             Vision-Language-Action Models},
-  author  = {Park, Andy},
-  journal = {arXiv preprint},
-  year    = {2026}
+    <pre style="background: #1e293b; color: #e2e8f0; border-radius: 8px; padding: 1.25rem; font-size: 0.85rem; overflow-x: auto;"><code>@misc{park2026dhbxr,
+  title        = {DHB-XR: SE(3)-Invariant Trajectory Encoding for
+                  Vision-Language-Action Models},
+  author       = {Park, Andy},
+  year         = {2026},
+  howpublished = {Technical manuscript and open-source software},
+  url          = {https://github.com/robodreamer/dhb-xr}
 }</code></pre>
   </div>
 </section>
@@ -907,7 +1210,9 @@
   <div class="container has-text-centered" style="max-width: 860px;">
     <p style="font-size: 0.9rem;">
       <a href="index.html">DHB-XR Project Page</a> &nbsp;&middot;&nbsp;
-      <a href="https://github.com/robodreamer/dhb-xr">GitHub</a>
+      <a href="https://github.com/robodreamer/dhb-xr">GitHub</a> &nbsp;&middot;&nbsp;
+      <a href="https://cursor.com/canvas/store-1bd0c6bb-63b5-4e70-91d0-3e3a5ddb4ea4/6dedc0bb-7c57-4e70-91d0-3e3a5ddb4ea4" target="_blank" rel="noopener">Interactive Explainer</a> &nbsp;&middot;&nbsp;
+      <a href="assets/dhb_xr_technical_manuscript.pdf" target="_blank">Technical Manuscript (PDF)</a>
     </p>
     <p style="font-size: 0.8rem; margin-top: 0.5rem;">
       Page template inspired by <a href="https://nerfies.github.io" target="_blank">Nerfies</a>.

@@ -482,6 +482,9 @@
       <a href="#motion-db">Motion DB</a>
       <a href="tutorial.html">Tutorial</a>
       <a href="math.html">Math Deep-Dive</a>
+      <a href="#latest-updates">Latest</a>
+      <a href="https://cursor.com/canvas/store-1bd0c6bb-63b5-4e70-91d0-3e3a5ddb4ea4/6dedc0bb-7c57-4e70-91d0-3e3a5ddb4ea4" target="_blank" rel="noopener">Interactive</a>
+      <a href="assets/dhb_xr_technical_manuscript.pdf" target="_blank">PDF</a>
     </div>
   </div>
 </nav>
@@ -493,7 +496,6 @@
     <div class="columns is-centered">
       <div class="column is-10">
         <img class="paper-wordmark" src="../assets/brand/dhb-xr-wordmark-dark.svg" alt="DHB-XR" />
-        <p class="venue-badge">CoRL 2026 (Under Review)</p>
         <h1 class="title mb-4">
           The Geometry Was Free All Along:<br/>
           SE(3)-Invariant Action Tokenization for Spatially Robust VLA Models
@@ -502,21 +504,27 @@
         <!-- Authors (Nerfies-style) -->
         <div class="is-size-5 publication-authors mb-2" style="color:rgba(255,255,255,0.9);">
           <span class="author-block">
-            <a href="mailto:andypark.purdue@gmail.com" style="color:white; font-weight:700;">Andy Park</a><sup>1</sup>
+            <a href="mailto:andypark.purdue@gmail.com" style="color:white; font-weight:700;">Andy Park</a>
           </span>
         </div>
         <div class="is-size-6 publication-authors mb-4" style="color:rgba(255,255,255,0.65);">
-          <span class="author-block"><sup>1</sup>HUMANOID &nbsp;&mdash;&nbsp; Principal Control Engineer</span>
+          <span class="author-block"><a href="mailto:andypark.purdue@gmail.com" style="color:rgba(255,255,255,0.75);">andypark.purdue@gmail.com</a></span>
         </div>
 
         <!-- Resource Links (Nerfies is-rounded is-dark pattern) -->
         <div class="mb-5">
           <span class="link-block">
-            <a class="button is-normal is-rounded" disabled
-               style="opacity:0.45; cursor:default; background:#374151; color:#9ca3af; border:none;"
-               title="arXiv preprint coming soon">
-              <span class="icon"><i class="ai ai-arxiv"></i></span>
-              <span>arXiv (coming soon)</span>
+            <a class="button is-normal is-rounded is-dark" href="assets/dhb_xr_technical_manuscript.pdf" target="_blank"
+               title="40-page technical manuscript (PDF)">
+              <span class="icon"><i class="fas fa-file-pdf"></i></span>
+              <span>Technical Manuscript (PDF)</span>
+            </a>
+          </span>
+          <span class="link-block">
+            <a class="button is-normal is-rounded is-dark" href="https://cursor.com/canvas/store-1bd0c6bb-63b5-4e70-91d0-3e3a5ddb4ea4/6dedc0bb-7c57-4e70-91d0-3e3a5ddb4ea4" target="_blank" rel="noopener"
+               title="Interactive explainer with live demos">
+              <span class="icon"><i class="fas fa-wand-magic-sparkles"></i></span>
+              <span>Interactive Explainer</span>
             </a>
           </span>
           <span class="link-block">
@@ -775,7 +783,7 @@
           <div class="pipeline-step">
             <div class="pipeline-badge" style="background:var(--success);">3</div>
             <h4>Decode / Adapt</h4>
-            <p>Reconstruct the trajectory from any new start pose. Optionally run Fatrop NLP for obstacle avoidance.</p>
+            <p>Reconstruct the trajectory from any new start pose. Optionally refine with FATROP: persistent sphere-obstacle slots (development preview), with fail-fast errors for unsupported constraint options.</p>
           </div>
         </div>
 
@@ -908,9 +916,11 @@
               </div>
             </div>
             <p class="has-text-grey is-size-7 mt-2">
-              The deep-dive document covers formal proofs, edge cases, numerical analysis,
-              and connections to differential geometry that cannot fit in the CoRL paper.
-              Suitable as standalone technical report (arXiv) or RA-L submission.
+              The deep-dive covers formal proofs, edge cases, numerical analysis,
+              and connections to differential geometry. The full 40-page
+              <a href="assets/dhb_xr_technical_manuscript.pdf" target="_blank">technical manuscript (PDF)</a> and the
+              <a href="https://cursor.com/canvas/store-1bd0c6bb-63b5-4e70-91d0-3e3a5ddb4ea4/6dedc0bb-7c57-4e70-91d0-3e3a5ddb4ea4" target="_blank" rel="noopener">interactive explainer</a>
+              go deeper still.
             </p>
           </div>
         </div>
@@ -920,6 +930,83 @@
   </div>
 </section>
 
+
+
+<!-- ═══════════════════════════════════════════════════════════ LATEST UPDATES -->
+<section class="section" id="latest-updates" style="background:#f8fafc;">
+  <div class="container">
+    <div class="columns is-centered">
+      <div class="column is-10">
+        <h2 class="section-title">Latest Formulation &amp; Benchmark Updates</h2>
+        <p class="section-subtitle">What landed in DHB-XR v0.6.0 &mdash; each item links to its formulation in the Math Deep-Dive</p>
+
+        <div class="columns is-multiline mt-3">
+          <div class="column is-6"><div class="box" style="height:100%;">
+            <h5 class="subtitle is-6 mb-2"><a href="math.html#overview">Trajectory-relative initial frames</a></h5>
+            <p style="font-size:0.9rem;">Default for <code>MotionDatabase</code>, <code>PrimitiveMemory</code>, capsule descriptors, and
+            <code>BatchedTrajectoryOptimizer</code>: <em>N</em> waypoints give <em>N</em> rows (legacy identity-axis mode: <em>N</em>+2), and every row is world-invariant.</p>
+          </div></div>
+          <div class="column is-6"><div class="box" style="height:100%;">
+            <h5 class="subtitle is-6 mb-2"><a href="math.html#noise-robust">Noise-robust smoothing &amp; SVD initial frames</a></h5>
+            <p style="font-size:0.9rem;">MAD noise estimate, Savitzky&ndash;Golay position + SO(3) orientation smoothing before arc-length resampling,
+            and an SVD line/plane fit that fixes the initial roll gauge on straight or noisy starts.</p>
+          </div></div>
+          <div class="column is-6"><div class="box" style="height:100%;">
+            <h5 class="subtitle is-6 mb-2"><a href="math.html#roll-invariant">Roll-invariant retrieval</a></h5>
+            <p style="font-size:0.9rem;">Closed-form 2-D Procrustes over one constant roll per block; default ranking in
+            <code>MotionDatabase</code> (without FAISS) and <code>PrimitiveMemory</code>.</p>
+          </div></div>
+          <div class="column is-6"><div class="box" style="height:100%;">
+            <h5 class="subtitle is-6 mb-2"><a href="math.html#nullspace-bending">Endpoint-nullspace bending &amp; shooting</a></h5>
+            <p style="font-size:0.9rem;">B-spline bends of the invariants that keep the endpoint and final direction exact, plus single-homotopy
+            sampling with ESS-controlled weights.</p>
+          </div></div>
+          <div class="column is-6"><div class="box" style="height:100%;">
+            <h5 class="subtitle is-6 mb-2"><a href="math.html#detour-arm">Detour templates &amp; analytical arm proxy</a></h5>
+            <p style="font-size:0.9rem;">Six obstacle-relative C<sup>2</sup> detour templates, an elbow swivel-circle arm proxy, and a homotopy-diverse
+            top-K handoff to a whole-body certifier.</p>
+          </div></div>
+          <div class="column is-6"><div class="box" style="height:100%;">
+            <h5 class="subtitle is-6 mb-2"><a href="math.html#bimanual">Bimanual relative-pose coupling</a></h5>
+            <p style="font-size:0.9rem;">An anchor path plus the raw inter-hand pose T<sub>L</sub><sup>&minus;1</sup>T<sub>R</sub> on a coupled arc-length phase; exact two-hand
+            reconstruction and <code>closed_chain</code> flags for rigid carries.</p>
+          </div></div>
+          <div class="column is-6"><div class="box" style="height:100%;">
+            <h5 class="subtitle is-6 mb-2"><a href="math.html#constrained-adaptation">FATROP adaptation (development preview)</a></h5>
+            <p style="font-size:0.9rem;">Persistent sphere-obstacle slots with no graph rebuild, primal warm starts, capped RTI updates,
+            and fail-fast guards on options that used to be silent no-ops.</p>
+          </div></div>
+          <div class="column is-6"><div class="box" style="height:100%;">
+            <h5 class="subtitle is-6 mb-2"><a href="math.html#closed-loop">Closed-loop kinematic simulation benchmark</a></h5>
+            <p style="font-size:0.9rem;">600 episodes per policy on identical seeded episodes: <strong>90.5%</strong> success vs 68.2% (spline)
+            and 56.5% (relative action chunks).</p>
+          </div></div>
+        </div>
+
+        <div class="columns is-mobile has-text-centered mt-2">
+          <div class="column"><div style="font-size:1.9rem; font-weight:700; color:#2563eb;">90.5%</div>
+            <div style="font-size:0.8rem; color:#6b7280;">Overall success<br/>DHB-XR stack</div></div>
+          <div class="column"><div style="font-size:1.9rem; font-weight:700; color:#059669;">90.7%</div>
+            <div style="font-size:0.8rem; color:#6b7280;">Static obstacles<br/>(spline 46.0%, chunks 9.3%)</div></div>
+          <div class="column"><div style="font-size:1.9rem; font-weight:700; color:#7c3aed;">71.3%</div>
+            <div style="font-size:0.8rem; color:#6b7280;">Moving obstacles<br/>(spline 26.7%, chunks 16.7%)</div></div>
+        </div>
+        <p class="has-text-grey is-size-7 has-text-centered mb-4">
+          Kinematic closed-loop simulation with an analytical arm proxy &mdash; not a physics simulator, real robot, or learned-policy result.
+        </p>
+
+        <div class="has-text-centered">
+          <a class="button is-link is-outlined mr-2 mb-2" href="math.html#noise-robust">
+            <span class="icon"><i class="fas fa-square-root-variable"></i></span><span>New formulations (&sect;9&ndash;14)</span></a>
+          <a class="button is-link is-outlined mr-2 mb-2" href="https://cursor.com/canvas/store-1bd0c6bb-63b5-4e70-91d0-3e3a5ddb4ea4/6dedc0bb-7c57-4e70-91d0-3e3a5ddb4ea4" target="_blank" rel="noopener">
+            <span class="icon"><i class="fas fa-wand-magic-sparkles"></i></span><span>Interactive Explainer</span></a>
+          <a class="button is-link is-outlined mb-2" href="assets/dhb_xr_technical_manuscript.pdf" target="_blank">
+            <span class="icon"><i class="fas fa-file-pdf"></i></span><span>Technical Manuscript (PDF)</span></a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 
 <!-- ═══════════════════════════════════════════════════════════ RESULTS -->
 <section class="section" id="results">
@@ -1136,7 +1223,8 @@
               <p class="has-text-grey is-size-7 mt-2">
                 DHB-XR encodes the arc shape (invariants), adapts to the new start/goal,
                 then smoothly avoids the obstacle (wall at z=0.52 m, 3 cm clearance from original arc peak).
-                Fatrop NLP enforces inequality constraints during trajectory retargeting.
+                In the released FATROP path, obstacles are persistent relational sphere slots
+                (development preview); unsupported collision options raise errors instead of being silently ignored.
               </p>
             </div>
           </div>
@@ -1752,6 +1840,15 @@
         <p style="font-size:0.85rem; color:#6b7280; text-align:center; margin-top:-1rem; margin-bottom:1rem;">
           Every column is identical &mdash; that <em>is</em> the result.
         </p>
+        <div class="box mb-4" style="border-left:4px solid #2563eb; background:#f8fafc;">
+          <strong>Since v0.6.0:</strong> <code>MotionDatabase</code> (without FAISS) and <code>PrimitiveMemory</code>
+          encode with <strong>trajectory-relative initial frames</strong> by default (<em>N</em> invariant rows per
+          trajectory instead of the legacy <em>N</em>+2), so even the first row is unchanged by a rigid world transform,
+          and rank by a <strong>roll-invariant distance</strong> that factors out the poorly determined initial roll gauge.
+          Under position noise (&sigma; = 2 mm), rotated top-1 retrieval rises from 87.3% to 100%.
+          The LIBERO numbers above were measured before this change.
+          <a href="math.html#roll-invariant">Formulation &rarr;</a>
+        </div>
 
         <!-- Retrieval contrast: DHB vs Position-based -->
         <div class="insight-box mb-4" style="border-left-color:#dc2626;">
@@ -1901,7 +1998,9 @@
           (1.8 ms for 2000 50-step trajectories vs 685 ms CPU).
           This enables real-time invariant-space trajectory adaptation across
           IsaacGym/IsaacLab environments during RL policy training.
-          Comprehensive benchmarks with GPU profiling are in preparation.
+          A closed-loop kinematic simulation benchmark (600 episodes per policy) is now available
+          (see <a href="#latest-updates">Latest Formulation &amp; Benchmark Updates</a>);
+          detailed GPU profiling and real-robot hardware benchmarks remain future work.
         </div>
       </div>
     </div>
@@ -1922,14 +2021,14 @@
           <button class="copy-btn" onclick="copyBibtex()">
             <i class="fas fa-copy"></i> Copy
           </button>
-<pre style="margin:0; background:transparent; color:inherit; padding:0;">@inproceedings{park2026dhbxr,
-  title     = {The Geometry Was Free All Along:
-               {SE(3)}-Invariant Action Tokenization
-               for Spatially Robust {VLA} Models},
-  author    = {Park, Andy},
-  booktitle = {Conference on Robot Learning (CoRL)},
-  year      = {2026},
-  note      = {Under review}
+<pre style="margin:0; background:transparent; color:inherit; padding:0;">@misc{park2026dhbxr,
+  title        = {The Geometry Was Free All Along:
+                  {SE(3)}-Invariant Action Tokenization
+                  for Spatially Robust {VLA} Models},
+  author       = {Park, Andy},
+  year         = {2026},
+  howpublished = {Technical manuscript and open-source software},
+  url          = {https://github.com/robodreamer/dhb-xr}
 }</pre>
         </div>
       </div>

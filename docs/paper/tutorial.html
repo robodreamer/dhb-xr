@@ -167,6 +167,11 @@
         <p style="color:rgba(255,255,255,0.75);font-size:1.1rem;">
           From install to invariant trajectory adaptation in minutes.
         </p>
+        <p style="font-size:0.95rem;">
+          <a href="math.html" style="color:rgba(255,255,255,0.85);">Math Deep-Dive</a> &nbsp;&middot;&nbsp;
+          <a href="https://cursor.com/canvas/store-1bd0c6bb-63b5-4e70-91d0-3e3a5ddb4ea4/6dedc0bb-7c57-4e70-91d0-3e3a5ddb4ea4" target="_blank" rel="noopener" style="color:rgba(255,255,255,0.85);">Interactive Explainer</a> &nbsp;&middot;&nbsp;
+          <a href="assets/dhb_xr_technical_manuscript.pdf" target="_blank" style="color:rgba(255,255,255,0.85);">Technical Manuscript (PDF)</a>
+        </p>
       </div>
     </div>
   </div>
@@ -297,6 +302,7 @@ print(f<span class="string">"Distance: {np.linalg.norm(invariants - shifted['lin
         <div class="code-block">
 <pre><span class="keyword">from</span> <span class="module">dhb_xr.database</span> <span class="keyword">import</span> MotionDatabase
 
+<span class="comment"># v0.6.0 defaults: trajectory-relative initial frames + roll-invariant ranking</span>
 db = MotionDatabase()
 <span class="keyword">for</span> traj_pos, traj_quat <span class="keyword">in</span> my_trajectories:
     db.add(traj_pos, traj_quat, metadata={<span class="string">"task"</span>: <span class="string">"pick"</span>})
@@ -343,6 +349,18 @@ loss = result[<span class="string">"loss"</span>]  <span class="comment"># invar
             <a href="https://github.com/robodreamer/dhb-xr" target="_blank">
               <i class="fab fa-github" style="color:var(--dark);"></i>
               GitHub Repo
+            </a>
+          </div>
+          <div class="column is-6-tablet is-3-desktop">
+            <a href="https://cursor.com/canvas/store-1bd0c6bb-63b5-4e70-91d0-3e3a5ddb4ea4/6dedc0bb-7c57-4e70-91d0-3e3a5ddb4ea4" target="_blank" rel="noopener">
+              <i class="fas fa-wand-magic-sparkles" style="color:var(--accent);"></i>
+              Interactive Explainer
+            </a>
+          </div>
+          <div class="column is-6-tablet is-3-desktop">
+            <a href="assets/dhb_xr_technical_manuscript.pdf" target="_blank">
+              <i class="fas fa-file-pdf" style="color:#dc2626;"></i>
+              Technical Manuscript (PDF)
             </a>
           </div>
           <div class="column is-6-tablet is-3-desktop">
