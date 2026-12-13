@@ -1,0 +1,18 @@
+name: Shadow Review
+
+# Caller for the factory-core reusable gate. Pinned to one factory-core commit.
+# After posting the shadow review comment, re-run this check (or edit the PR body).
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  shadow-review:
+    uses: robodreamer/factory-core/.github/workflows/shadow-review.yml@5cc9d99927a1a15b05d88104b599fdfb4f6403f7
+    with:
+      core-repository: robodreamer/factory-core
+      core-ref: 5cc9d99927a1a15b05d88104b599fdfb4f6403f7
