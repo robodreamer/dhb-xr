@@ -113,6 +113,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   max_iter=..., warm_start_mu_init=...)` and `reset_warm_start()` on the
   compiled path.
 
+- Closed-loop simulation benchmark `dhb_xr.benchmarks.closed_loop` and
+  `examples/benchmark_closed_loop.py` (NumPy/SciPy only). Three policies run on
+  identical seeded episodes with one shared tracker, 20 Hz noisy perception,
+  time-scaling rule, and success predicate (10 mm, 5 deg, no hand or arm-proxy
+  collision):
+  - `dhb_xr_stack`: retrieval, DHB-DR retargeting with an exact endpoint, and
+    detour templates with arm-proxy top-K selection.
+  - `spline_baseline`: a clamped cubic spline with clearance via points.
+  - `action_chunk_baseline`: nearest-neighbour relative action chunks from
+    the oracle skill with a potential field.
+
+  Scenarios cover novel SE(3) poses, 0.6-1.6x speed shifts, static spheres, and
+  pop-up or moving spheres. Over 3 seeds x 50 episodes per scenario, all
+  policies succeed in every obstacle-free episode. With obstacles, the success
+  rates for the stack, spline, and chunk policies are:
+  - static: 90.7%, 46.0%, and 9.3%.
+  - dynamic: 71.3%, 26.7%, and 16.7%.
+
+  The stack's median re-plan latency is 26 ms. The runner writes a JSON report
+  with Wilson 95% intervals, clearances, endpoint errors, and latencies.
+
 ### Changed
 - `MotionDatabase` (double-reflection, without FAISS) and `PrimitiveMemory`
   now rank by `retrieval_metric="roll_invariant"` by default. Stored
@@ -175,6 +196,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documented persistent obstacle slots, warm starts, capped updates, the
   dual warm-start limit, and exploratory CPU FATROP measurements in the
   experimental validation notes and the optimization API page.
+- Documented the closed-loop simulation benchmark protocol, results, where
+  each method wins and loses, and its limits in the experimental validation
+  notes, and added a Benchmarks API page.
 
 ## [0.5.0] - 2026-08-09
 

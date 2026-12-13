@@ -22,6 +22,7 @@ not imply a higher one.
 | Persistent matched relational FATROP | Reuses one parameterized solve surface and compares DHB versus Cartesian regularization under matched structure. | Solver tests and exploratory oracle-anchor benchmark. | Potential runtime and representation value; current orientation policy limits the scientific claim to linear path geometry. |
 | Persistent FATROP obstacle slots, warm starts, and capped updates | Moves sphere obstacles between requests with no OCP rebuild, and cuts repeated-request latency with primal warm starts. | Unit and real CPU FATROP tests plus an exploratory tracking screen (below). | Path-level sphere clearance only; capped 1-3 iteration updates are unconverged previews, not certified motions. |
 | Obstacle-relative detour templates, analytical arm proxy, and certifier handoff | Proposes several hand paths in different homotopy classes around obstacles, filters them with a cheap elbow-capsule model, and hands the best few to a downstream whole-body certifier through a typed, serializable contract. | Unit tests plus synthetic sphere-scene screens (below). | Hand-path and arm-proxy clearance only; whole-body collision, joint limits, and balance stay with the downstream certifier. |
+| Closed-loop simulation benchmark | Measures task success for the whole loop (retrieve, retarget, detour, track, re-plan) against spline and relative-action-chunk baselines on identical episodes. | Kinematic closed-loop simulation with an analytical arm proxy, 600 episodes per policy (below). | Simulation evidence for the obstacle-avoidance layer; not a physics simulator, robot, or learned-policy result. |
 | VLA relative-action positioning | Treats initial-frame relative SE(3) chunks as a strong invariant baseline and states what DHB-XR adds around them. | Algebraic invariance argument, runnable frame-transform fixture, and package capability matrix. | Supports a systems-integration claim only; a matched learned-policy study is still required before claiming better VLA success or data efficiency. |
 | Lazy package exports | Keeps contract/executor imports free of plotting and solver stacks. | Import-isolation tests. | Clear integration value for lightweight consumers and deployment processes. |
 | Dense oriented-payload gate | Screens orientation-dependent payload/fixture interference. | Scalar/vector parity and benchmark coverage. | Better than TCP-only clearance, but still excludes robot links, swept continuous time, and dynamics. |
@@ -66,6 +67,15 @@ from a saved report without rerunning a solver:
 PYTHONPATH=src pixi run python examples/plot_primitive_benchmark.py \
   artifacts/primitive-portfolio.json \
   --output artifacts/primitive-portfolio.png
+```
+
+Run the closed-loop simulation benchmark (NumPy/SciPy only, default
+environment; about 4 minutes for the full protocol below on one CPU core):
+
+```bash
+PYTHONPATH=src pixi run python examples/benchmark_closed_loop.py \
+  --episodes 50 --seeds 20261212 20261213 20261214 --ablations \
+  --output artifacts/closed-loop.json
 ```
 
 Run the optional solver layers in their declared environments:
@@ -202,6 +212,168 @@ positions only (orientations are carried over), windows never include the
 first or last segment, and a blocked start or goal raises `DetourError`. The
 arm proxy has no IK, joint limits, self-collision, or balance model and treats
 the hand point as the wrist centre.
+
+## Closed-loop simulation benchmark
+
+`dhb_xr.benchmarks.closed_loop` measures task success for the whole loop
+rather than representation error alone. Every policy runs on the same
+episodes and seeds, with one shared reactive tracker, perception stream,
+time-scaling rule and success predicate. It needs NumPy and SciPy only.
+
+**Protocol (fixed before the reported run).**
+
+- Simulation: a point end effector with orientation, tracked at 100 Hz by a
+  velocity-bounded PD law with feedforward (0.8 m/s, 3 rad/s, 4 m/s²) and a
+  30 ms first-order actuator lag. Perception updates at 20 Hz with 2 mm
+  centre noise. A two-link arm proxy (0.30 m and 0.28 m links, 5 cm and 4 cm
+  capsules) hangs from a fixed shoulder. Its elbow swivel is chosen after the
+  run by the same resolver for every policy, using exact capsule-sphere
+  distances.
+- Six synthetic skills (pick-place, pour, shelf insert, side sweep, hook
+  place, lift-turn), each a 2.5 s demonstration with its own wrist motion.
+- Scenarios, 50 episodes per scenario and seed, seeds 20261212 (also used
+  while developing the policies), 20261213 and 20261214:
+    - `novel_pose`: random start pose (yaw over the full circle, tilt up to
+      20°, anywhere in a reachable shell), with the goal object moved up to
+      6 cm and turned up to ±30°.
+    - `speed_shift`: the same at tempo 0.6×, 0.8×, 1.25× or 1.6×.
+    - `static_obstacle`: one or two spheres known at t = 0.
+    - `dynamic_obstacle`: a sphere that appears at 25–40% of the episode.
+      Half of them then drift at 4–10 cm/s.
+- Obstacles are centred between the demonstrated shape and the straight
+  start-goal line at the same progress, sized to block both.
+- Success: final position error ≤ 10 mm and orientation error ≤ 5° at the
+  end of the time budget (duration / tempo + 0.6 s), no hand collision
+  (hand radius 4.5 cm), no arm-proxy collision, and every sample within
+  reach.
+
+**Policies.**
+
+- **`dhb_xr_stack`**:
+    - Retrieves the skill from a noisy observation (2 mm, 1°) of it at
+      another pose, speed and sampling. The retrieval key is the roll-invariant
+      `MotionDatabase` ranking of linear DHB-DR invariants at 24 arc-length
+      knots.
+    - Decodes the skill's DHB-DR invariants at the start pose, then pins the
+      new goal position and approach direction with `bend_to_clearance` in the
+      endpoint nullspace. The orientation residual to the goal is blended in.
+    - Avoids obstacles with `propose_detour_candidates` (six templates), the
+      analytical arm proxy and `select_homotopy_diverse_top_k` (K = 4), and
+      executes the first ranked candidate.
+    - Re-plans from the current state when perceived obstacles change. If the
+      hand is already inside the margin, it first steps out along the field
+      gradient.
+- **`spline_baseline`**:
+    - A clamped cubic spline from the current position (and velocity
+      direction) through a 6 cm pre-goal point on the task's approach axis.
+    - Up to six clearance via points around blocking spheres, trying 7 push
+      directions × 3 offsets and keeping the shortest clear spline.
+    - The same escape step and re-planning trigger as the stack, and a SLERP
+      for orientation.
+- **`action_chunk_baseline`**:
+    - Nearest-neighbour relative action chunks from the *true* skill's
+      demonstration. It is given the oracle skill identity, while the stack
+      must retrieve it.
+    - Chunks are expressed in the goal (object) frame, 0.32 s long,
+      regenerated every 0.2 s and on every obstacle change, with a ramped
+      correction toward the demonstration.
+    - A potential-field layer with tangential sliding acts at chunk
+      boundaries.
+- **`spline_arm_proxy`** (ablation): the spline baseline, but via-point
+  directions that fail the same arm proxy are ranked last.
+
+All planners see spheres grown by the hand radius and swept over a 0.4 s
+look-ahead, and keep a 1.5 cm planning margin.
+
+**Results** (3 seeds × 50 episodes per scenario; Wilson 95% intervals):
+
+| Scenario (n) | `dhb_xr_stack` | `spline_baseline` | `action_chunk_baseline` | `spline_arm_proxy` (ablation) |
+| --- | --- | --- | --- | --- |
+| novel_pose (150) | 100.0% (97.5–100) | 100.0% (97.5–100) | 100.0% (97.5–100) | 100.0% (97.5–100) |
+| speed_shift (150) | 100.0% (97.5–100) | 100.0% (97.5–100) | 100.0% (97.5–100) | 100.0% (97.5–100) |
+| static_obstacle (150) | **90.7%** (84.9–94.4) | 46.0% (38.2–54.0) | 9.3% (5.6–15.1) | 50.0% (42.1–57.9) |
+| dynamic_obstacle (150) | **71.3%** (63.6–78.0) | 26.7% (20.2–34.3) | 16.7% (11.6–23.4) | 28.0% (21.4–35.7) |
+| overall (600) | **90.5%** (87.9–92.6) | 68.2% (64.3–71.8) | 56.5% (52.5–60.4) | 69.5% (65.7–73.1) |
+
+On the two seeds not used during development (400 episodes per policy), the
+overall success rates are: `dhb_xr_stack` 90.2%, `spline_baseline` 67.5%,
+`action_chunk_baseline` 54.5% and `spline_arm_proxy` 68.8%. Per obstacle
+scenario they are:
+
+- static: 91.0%, 43.0%, 5.0% and 46.0%.
+- dynamic: 70.0%, 27.0%, 13.0% and 29.0%.
+
+| Metric | `dhb_xr_stack` | `spline_baseline` | `action_chunk_baseline` |
+| --- | --- | --- | --- |
+| Hand / arm collision-free, static | 100% / 90.7% | 84.0% / 47.3% | 100% / 71.3% |
+| Hand / arm collision-free, dynamic | 80.7% / 76.7% | 59.3% / 42.7% | 58.7% / 40.0% |
+| Reached goal within tolerance, static / dynamic | 100% / 94.0% | 92.7% / 66.0% | 18.7% / 46.0% |
+| Median min hand / arm clearance, static (mm) | 17.5 / 19.6 | 18.5 / -4.1 | 47.5 / 20.6 |
+| Median min hand / arm clearance, dynamic (mm) | 17.4 / 19.4 | 6.7 / -7.3 | 23.2 / -15.8 |
+| Worst min hand / arm clearance, all (mm) | -55.0 / -55.3 | -62.6 / -94.9 | -107.3 / -114.2 |
+| Final position error median / p95, all (mm) | 0.00 / 0.1 | 0.00 / 64.5 | 0.11 / 365.6 |
+| Final orientation error p95, all (deg) | 0.02 | 4.02 | 59.65 |
+| Re-plan latency p50 / p95 (ms) | 26.3 / 28.7 | 24.0 / 26.4 | 0.5 / 0.7 per chunk |
+| Initial plan p50 / p95 (ms) | 33.9 / 61.8 | 1.1 / 24.6 | 0.6 / 0.8 |
+
+The `spline_arm_proxy` ablation re-plans in 190 / 208 ms (p50 / p95).
+
+Skill retrieval was top-1 in 599 of 600 episodes; the one miss
+(`hook_place` retrieved as `pick_place`) still succeeded. Latencies are
+wall-clock time on one CPU core, measured while the simulation pauses; they
+are not injected as delay. Every other number is deterministic for a given
+seed.
+
+**Where each method shines and where it does not.**
+
+- Without obstacles, all three policies succeed in every episode,
+  including at 1.6× tempo. That holds even though the chunk policy is
+  open-loop between chunks and the spline knows nothing about the skill's
+  shape. The spline plans fastest (1.1 ms) and the chunk policy is the
+  cheapest per cycle (0.5 ms). DHB-XR's initial plan costs about 34 ms
+  (retrieval plus the endpoint bend). This benchmark's success predicate
+  does not reward reproducing the demonstrated shape, so these scenarios do
+  not separate the methods.
+- With obstacles, DHB-XR's advantage comes mainly from the arm:
+    - 49 of the spline baseline's 81 static failures are arm-proxy
+      collisions with a clear hand path. Ranking its via points with the
+      same arm proxy recovers only 6 of them, because a single via point
+      leaves few homotopy choices. Six detour templates and an arm-scored
+      top-K give the stack more choices.
+    - The chunk policy keeps the hand clear of static spheres (100%), but
+      its potential field stalls in front of them: 122 of its 136 static
+      failures never reach the goal (93 of them without any collision).
+- DHB-XR's own limits:
+    - Moving obstacles remain hard. 29 of its 43 dynamic failures include a
+      hand collision. The simulation has no reactive layer below the 20 Hz
+      re-planner, for any policy.
+    - All 14 of its static failures are arm-proxy collisions on executed
+      detours that had passed arm screening. Selection only requires
+      non-negative arm clearance on the planned path, with no arm margin, so
+      tracking deviation and the evaluator's elbow-swivel resolver leave
+      violations of 2–39 mm. An arm margin, or a real certifier, is the
+      obvious next step.
+    - The executed candidate is the first ranked one. A real whole-body
+      certifier would pick the first certified candidate.
+- Retrieval uses the linear (path-shape) invariants only. Including the
+  angular channel gave 74% top-1 on rotated, time-warped, noise-free
+  queries. The likely cause is that these skills have stretches of zero
+  angular rate, where the angular-frame gauge is undefined. With 2 mm noise,
+  coarser knots were more robust (100% at 24 knots versus 81% at 60 knots,
+  300 queries).
+
+**Not covered.** This is a kinematic simulation with an analytical arm
+proxy, not a physics simulator or a robot:
+
+- no contacts, grasping, joint limits, IK, self-collision or dynamics beyond
+  the tracker bounds;
+- spheres only;
+- perception is noisy obstacle centres with exact radii and velocities;
+- the skills are synthetic.
+
+The chunk baseline is nearest-neighbour replay, not a learned VLA policy.
+The page's optional method D (a chunk policy conditioned on the DHB path),
+bimanual tasks and scale shifts are not implemented.
 
 ## Claim-to-benchmark matrix
 

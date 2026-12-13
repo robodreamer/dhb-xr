@@ -82,6 +82,7 @@ nav:
     - Tokenization: api/tokenization.md
     - Losses: api/losses.md
     - Visualization: api/visualization.md
+    - Benchmarks: api/benchmarks.md
   - Development:
     - Contributor guide: development.md
     - Brand assets: brand.md

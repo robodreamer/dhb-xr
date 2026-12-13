@@ -20,6 +20,7 @@ This section provides comprehensive documentation for all DHB-XR modules and fun
 - [Tokenization](tokenization.md) - VQ-VAE for discrete representations
 - [Loss Functions](losses.md) - Imitation learning losses
 - [Visualization](visualization.md) - Plotting and visualization utilities
+- [Benchmarks](benchmarks.md) - Closed-loop simulation benchmark against spline and action-chunk baselines
 
 ## Usage Examples
 
@@ -47,4 +48,5 @@ DHB-XR is organized into the following main modules:
 - `dhb_xr.tokenization` - VQ-VAE tokenization
 - `dhb_xr.losses` - Loss functions for imitation learning
 - `dhb_xr.visualization` - Plotting utilities
+- `dhb_xr.benchmarks` - Closed-loop simulation benchmark (NumPy/SciPy only)
 - `dhb_xr.utils` - Additional utilities
