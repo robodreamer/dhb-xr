@@ -20,6 +20,7 @@ not imply a higher one.
 | Demonstration ingestion, segmentation, and memory | Keeps source dataset, license, action convention, and test history without silently treating every change point as a named skill. | Contract, round-trip, retrieval, and segmentation tests. | Useful foundation, but dataset-scale retrieval quality and curation cost are still unmeasured. |
 | Raw-SE(3) endpoint and relational controls | Prevents comparisons against weak replay baselines. | Included in isolated synthetic screens. | Increases scientific credibility even when the control wins; should remain in future evaluations. |
 | Persistent matched relational FATROP | Reuses one parameterized solve surface and compares DHB versus Cartesian regularization under matched structure. | Solver tests and exploratory oracle-anchor benchmark. | Potential runtime and representation value; current orientation policy limits the scientific claim to linear path geometry. |
+| Persistent FATROP obstacle slots, warm starts, and capped updates | Moves sphere obstacles between requests with no OCP rebuild, and cuts repeated-request latency with primal warm starts. | Unit and real CPU FATROP tests plus an exploratory tracking screen (below). | Path-level sphere clearance only; capped 1-3 iteration updates are unconverged previews, not certified motions. |
 | VLA relative-action positioning | Treats initial-frame relative SE(3) chunks as a strong invariant baseline and states what DHB-XR adds around them. | Algebraic invariance argument, runnable frame-transform fixture, and package capability matrix. | Supports a systems-integration claim only; a matched learned-policy study is still required before claiming better VLA success or data efficiency. |
 | Lazy package exports | Keeps contract/executor imports free of plotting and solver stacks. | Import-isolation tests. | Clear integration value for lightweight consumers and deployment processes. |
 | Dense oriented-payload gate | Screens orientation-dependent payload/fixture interference. | Scalar/vector parity and benchmark coverage. | Better than TCP-only clearance, but still excludes robot links, swept continuous time, and dynamics. |
@@ -96,16 +97,87 @@ solver capability.
 | `ConstrainedTrajectoryGenerator.add_sphere_obstacle(...)` | Raises `NotImplementedError`; no obstacle is stored. | The OCP is never rebuilt with path constraints, so obstacles used to be stored and ignored. |
 | `FatropTrajectoryGenerator(w_smoothness=...)` | Default is now `0.0`; any non-zero value raises `NotImplementedError`. | No smoothness term exists in the objective, so the previous default of `0.01` had no effect. |
 | `compile_repeated_solve=True` without `enable_relational_anchors=True` | Raises `ValueError`. | The compiled solve function takes the relational-anchor parameters as inputs. |
-| `dt` parameter | Internal only; held at `1/N` and unused by the dynamics and objective. | Kept so the compiled-function signature is stable. |
+| `max_obstacles > 0` without `compile_repeated_solve=True`, or obstacle, `warm_start`, or `max_iter` arguments on the non-compiled path | Raises `ValueError`. | Obstacle slots and warm starts live on the persistent solver only. |
+| `dt` parameter | Internal only; held at `1/N` and unused by the dynamics and objective. Paths carry no timing. | Kept so the transcribed parameter layout is stable. |
 | `u_ang` (angular invariants) | Cost-only; reproduces the demo angular invariants. | It is not part of the dynamics, so orientation is not solved. `R_end` pins the linear moving frame, not the tool. |
 
 Persistent solves (`compile_repeated_solve=True`, used by
 `PersistentRelationalFatropRetargeter`) build the graph once and then reuse it.
-The warm start is **primal only**: positions, frame columns, and controls are
-seeded, but no dual variables are carried between requests, so every call still
-runs a full interior-point solve. Do not read build-once reuse as warm-started
-real-time latency; report build time and steady-state request latency
-separately, as in the claim matrix below.
+By default every request is still a cold interior-point solve seeded with the
+boundary-adjusted reference. Warm starts are opt-in and are covered in the next
+section. Report build time and steady-state request latency separately, as in
+the claim matrix below.
+
+## Persistent obstacle slots, warm starts, and capped updates
+
+`PersistentRelationalFatropRetargeter(max_obstacles=K)` adds `K` sphere
+obstacle slots to the one transcribed graph. Centers, radii, and 0/1 active
+flags are OCP parameters, so adding, moving, or removing obstacles between
+requests never rebuilds the OCP (`ocp_build_count` stays 1). Unused slots are
+parked as the constant row `-1 <= 0`.
+
+| Behavior | What is enforced or reported |
+| --- | --- |
+| Clearance | While any obstacle is active, each step length is bounded by `L` (1.5 times the longest reference step by default) and every interior sample clears `r + L/2`, so the whole piecewise-linear path clears `r`. This is conservative by up to `L/2`. The start and goal must also clear `r + L/2`, and relational anchors must lie outside the obstacles (`ValueError` otherwise). |
+| Cold requests with obstacles | Solve the obstacle-free problem on the same graph, then warm start with the slots active (`obstacle_seed_mu_inits`, tried in order), then fall back to a plain cold solve. `solve_attempts` lists every attempt; `solve_time` and `solver_iterations` sum them. |
+| `warm_start=True` | Seeds the solve with the previous primal solution and a small initial barrier parameter (1e-6 for `dhb`, 1e-2 for `cartesian`). A failed warm solve falls back to the cold strategy. |
+| Dual warm start | The previous multipliers are passed as `lam_g0`, but CasADi's FATROP plugin does not consume them: iterates are bit-identical with and without them. The effective FATROP warm start is primal only. IPOPT (`use_fatrop=False`) does consume them. |
+| `rti_iterations=k` | Caps the solver at `k` interior-point iterations from the previous solution. This is a real-time-iteration style update, not a single-QP SQP-RTI step, and it is usually unconverged (`success` is False). The iterate is kept as the next warm start. The first call with a new iteration cap or barrier value builds one more CasADi solver on the same transcribed problem (about 78 ms in the setup below); the OCP is not rebuilt. |
+| `success` | Requires solver convergence and every constraint row within `feasibility_tol` (1e-6). The solver flag alone is `solver_converged`, because FATROP can report convergence with boundary rows still violated. |
+
+The compiled path now calls `nlpsol` directly on the transcribed problem
+instead of going through `Opti.to_function`, which exposes the status, the
+iteration count, and the multipliers. On 20 seeded requests without obstacles,
+positions are bit-identical to the previous implementation in both modes.
+
+### CPU FATROP measurements
+
+Exploratory screen, not a confirmatory benchmark. Setup: 40 samples, a 0.6 m
+arc-shaped reference, one mid-path relational anchor, CasADi 3.7.2 FATROP and
+Rockit 0.6.7 on an 8-vCPU Intel Xeon. The warm-start barrier defaults and the
+seed order were picked on tracking scenario A and obstacle seed 7. Scenario B
+and obstacle seed 11 were not used for tuning.
+
+| Check | `dhb` | `cartesian` |
+| --- | --- | --- |
+| Build time, 0 slots / 4 slots | 0.98 s / 1.29 s | 0.97 s / 1.31 s |
+| Parked 3- or 4-slot graph vs `max_obstacles=0`, max position difference | 1.1e-11 m | 5.9e-12 m |
+| One 4 cm sphere on the path: clearance before, then sample / piecewise-linear clearance after | -31.4 mm, then +13.6 / +11.9 mm | -40.0 mm, then +13.6 / +11.9 mm |
+| 40 random 1-2 sphere scenes (seed 11): successful solves | 39/40 | 40/40 |
+| Same scenes: minimum piecewise-linear clearance of the successful solves | +11.1 mm | +11.1 mm |
+| Same scenes: request time median / p95, including seed solves | 34.6 / 75.6 ms | 45.4 / 225.9 ms |
+| Same scenes: largest anchor error / raw endpoint error | 3.3 mm / 6.4e-14 m | 4.4 mm / 3.2e-12 m |
+
+Tracking: 30 requests, each solved after the previous one. In scenario A the
+goal drifts 2.2 mm and one 4 cm sphere drifts 1 mm per request. In scenario B
+the goal drifts 1.8 mm per request, one 3.5 cm sphere drifts 1.5 mm, and a
+second 2 cm sphere is fixed. Cold and warm cells list median latency, median
+iterations, and successful requests. Capped (RTI) cells list median latency,
+successful requests, the worst raw endpoint error, and the minimum
+piecewise-linear clearance.
+
+| Scenario, mode | Cold | Warm | RTI k = 1 | RTI k = 3 |
+| --- | --- | --- | --- | --- |
+| A, `dhb` | 27.7 ms, 49 it, 30/30 | 8.2 ms, 13 it, 30/30 | 2.4 ms, 0/30; 2.8e-5 m; +14 mm | 3.7 ms, 0/30; 7.2e-8 m; +14 mm |
+| A, `cartesian` | 33.7 ms, 52.5 it, 30/30 | 14.4 ms, 23 it, 30/30 | 3.0 ms, 0/30; 6.2 cm; -15 mm | 3.9 ms, 0/30; 3.2 cm; +1.0 mm |
+| B, `dhb` | 37.1 ms, 72 it, 30/30 | 9.8 ms, 18 it, 30/30 | 2.5 ms, 0/30; 2.0 mm; +12 mm | 3.6 ms, 0/30; 0.9 mm; +13 mm |
+| B, `cartesian` | 37.9 ms, 63 it, 30/30 | 14.6 ms, 25 it, 30/30 | 2.6 ms, 0/30; 3.6 cm; -33 mm | 4.0 ms, 0/30; 9.8 mm; -33 mm |
+
+Reading the results:
+
+- Warm starts are 2.3 to 3.8 times faster than cold solves at the same success
+  rate. In `cartesian` mode the warm solution matches the cold optimum to
+  about 1e-12 m. In `dhb` mode a warm start can settle in a different local
+  solution with nearly the same objective: in scenario A the median position
+  difference from the cold solve is 2.3 cm.
+- Capped updates of 1 to 3 iterations run in 2.4 to 4.0 ms but are not
+  converged. In `dhb` mode they kept positive clearance in both scenarios;
+  they differ from the converged solution by 4 to 14 cm, and in scenario B the
+  raw endpoint error reaches 2 mm. In `cartesian` mode they violated
+  obstacle and endpoint constraints by centimeters. Treat capped updates as
+  bounded-latency previews that must be followed by a converged solve or an
+  external safety check, and do not use them in `cartesian` mode.
+- These are TCP-path spheres only: no robot links, swept volumes, or dynamics.
 
 ## Claim-to-benchmark matrix
 

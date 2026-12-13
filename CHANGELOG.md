@@ -54,6 +54,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (single-path source to coupled pairs), `BimanualSkillCapsule`,
   `relative_pose_motion`, `coupled_arc_length` and `pose_errors`.
 
+- Persistent sphere obstacle slots, warm starts, and capped real-time updates
+  for `PersistentRelationalFatropRetargeter` (development preview).
+  `max_obstacles=K` (default `0`, no change) pre-allocates `K` slots whose
+  centers, radii, and active flags are OCP parameters, so
+  `generate(..., obstacles=(SphereObstacle(center, radius), ...))` adds,
+  moves, or removes obstacles with no graph rebuild; unused slots are parked
+  as constant inactive rows. With obstacles active, step lengths are bounded
+  and samples clear the radius plus half the bound, so the whole
+  piecewise-linear path clears each sphere. Cold requests with obstacles seed
+  from the obstacle-free solution on the same graph and record every attempt
+  in `solve_attempts`. `warm_start=True` seeds from the previous primal
+  solution and falls back to the cold strategy on failure; CasADi's FATROP
+  plugin does not consume the passed multipliers, so the effective FATROP warm
+  start is primal only. `rti_iterations` caps the solver at a few iterations
+  for bounded-latency updates that are usually unconverged. On CPU FATROP,
+  warm starts were 2.3 to 3.8 times faster than cold solves; capped updates
+  took 2.4 to 4.0 ms but were not converged and, in `cartesian` mode,
+  violated constraints.
+  `FatropTrajectoryGenerator` gains `max_obstacles`, `warm_start_mu_init`,
+  `feasibility_tol`, and `obstacle_step_limit_scale`, plus
+  `generate(obstacle_centers=..., obstacle_radii=..., warm_start=...,
+  max_iter=..., warm_start_mu_init=...)` and `reset_warm_start()` on the
+  compiled path.
+
 ### Changed
 - `ObjectCentricSkillCapsule.from_dict` now rejects payloads that carry a
   `capsule_kind` field (for example a saved `BimanualSkillCapsule`) with
@@ -76,6 +100,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   smoothness objective was never implemented, so the previous default of
   `0.01` had no effect; behavior for default callers is unchanged.
 
+- `FatropTrajectoryGenerator(compile_repeated_solve=True)` now calls
+  CasADi's `nlpsol` directly on the transcribed problem instead of
+  `Opti.to_function`; positions are bit-identical on seeded requests. Its
+  result `success` now means the solver converged and every constraint row is
+  within `feasibility_tol` (previously always `True`), and it adds
+  `iterations`, `solver_status`, `solver_converged`, `objective`, and
+  `max_constraint_violation`. `PersistentRelationalFatropRetargeter.generate`
+  reports the same fields plus `raw_endpoint_error_m` (measured before the
+  endpoints are overwritten), `solve_strategy`, and `solve_attempts`.
+
 ### Fixed
 - `generate_trajectory(..., enable_collision_constraints=True)` (both the
   `dhb_xr.optimization` facade and the CasADi/IPOPT path) now raises
@@ -95,6 +129,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `compile_repeated_solve=True`, the relational-anchor requirement, and the
   unused `dt` parameter and cost-only angular invariants (`u_ang`) in the
   solver docstrings and the experimental validation notes.
+- Documented persistent obstacle slots, warm starts, capped updates, the
+  dual warm-start limit, and exploratory CPU FATROP measurements in the
+  experimental validation notes and the optimization API page.
 
 ## [0.5.0] - 2026-08-09
 

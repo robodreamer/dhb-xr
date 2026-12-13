@@ -159,6 +159,26 @@ fixed reference and horizon, then accepts new endpoints and ordered
 quaternion correction means comparisons support a linear-path representation
 claim only.
 
+Persistent obstacle slots and warm starts (development preview):
+
+- `dhb_xr.optimization.SphereObstacle`
+- `PersistentRelationalFatropRetargeter(..., max_obstacles=K, obstacle_margin=0.0)`
+- `generate(..., obstacles=(...), warm_start=False, rti_iterations=None)`
+
+`max_obstacles` pre-allocates sphere slots whose centers, radii, and active
+flags are OCP parameters, so obstacles change between requests with no graph
+rebuild; unused slots are parked. With obstacles active, step lengths are
+bounded and samples clear the radius plus half the step bound, so the whole
+piecewise-linear path clears each sphere. `warm_start=True` seeds the solve
+with the previous primal solution (FATROP does not consume the passed
+multipliers). `rti_iterations` caps the solver at a few iterations for
+bounded-latency, usually unconverged updates. Results add `success` (converged
+and feasible), `solver_converged`, `solver_iterations`, `solve_attempts`,
+`max_constraint_violation`, `raw_endpoint_error_m`, and sample and
+piecewise-linear obstacle clearance. See
+[Experimental validation](../release_validation.md) for CPU FATROP numbers and
+limits.
+
 CusADi path:
 
 - `dhb_xr.optimization.cusadi_solver.CusadiDecodeSpec`

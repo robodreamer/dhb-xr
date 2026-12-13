@@ -41,11 +41,13 @@ __all__ = [
 try:
     from dhb_xr.optimization.relational_fatrop import (
         PersistentRelationalFatropRetargeter,
+        SphereObstacle,
     )
 
-    __all__.append("PersistentRelationalFatropRetargeter")
+    __all__.extend(["PersistentRelationalFatropRetargeter", "SphereObstacle"])
 except ImportError:
     PersistentRelationalFatropRetargeter = None
+    SphereObstacle = None
 
 try:
     from dhb_xr.optimization.cusadi_solver import (

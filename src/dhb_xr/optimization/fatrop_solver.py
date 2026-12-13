@@ -16,10 +16,14 @@ Use cases:
     - Boundary-pose (start/goal) adaptation of a demonstrated DHB path
     - Persistent, parameterized re-solves with relational position anchors
       (see ``compile_repeated_solve``)
+    - Persistent re-solves with fixed-capacity sphere obstacle slots, primal
+      warm starts, and a capped-iteration real-time mode (see
+      ``max_obstacles`` and ``generate(warm_start=..., max_iter=...)``)
 
 Current limitations (these fail fast instead of being silently ignored):
-    - Obstacle / path constraints are not implemented.
-      ``ConstrainedTrajectoryGenerator.add_sphere_obstacle`` raises
+    - Obstacle constraints exist only as persistent parameterized slots on the
+      compiled path (``compile_repeated_solve=True, max_obstacles > 0``).
+      ``ConstrainedTrajectoryGenerator.add_sphere_obstacle`` still raises
       ``NotImplementedError``.
     - The smoothness objective is not implemented. A non-zero
       ``w_smoothness`` raises ``NotImplementedError``.
@@ -239,6 +243,74 @@ def _decode_adapted_quaternions(
     return decoded_quat
 
 
+# Step bound used while no obstacle is active: far above any DHB step, so the
+# bound rows keep a large slack.
+_PARKED_STEP_LIMIT = 1.0e3
+
+
+def _selection_index(named_exprs, target, label: str) -> np.ndarray:
+    """Map each entry of an Opti vector to one entry of the stacked named samples.
+
+    Rockit stores parameters and decision variables as plain symbols, so the
+    stacked samples are a linear selection of the Opti vector. The returned
+    index ``idx`` satisfies ``target = stacked[idx]`` for numeric values.
+    """
+
+    stacked = ca.vertcat(*[ca.vec(expr) for _, expr in named_exprs])
+    # Opti keeps only the symbols that enter the problem (for example the
+    # path-reference parameter disappears when its weight is zero). Entries
+    # built from dropped symbols are unused by the NLP, so zero them out.
+    kept = {symbol.name() for symbol in ca.symvar(target)}
+    dropped = [symbol for symbol in ca.symvar(stacked) if symbol.name() not in kept]
+    if dropped:
+        stacked = ca.substitute(
+            [stacked], dropped, [ca.MX.zeros(symbol.sparsity()) for symbol in dropped]
+        )[0]
+    zero = np.zeros(target.shape)
+    offset = np.asarray(ca.Function("offset", [target], [stacked])(zero), dtype=np.float64)
+    jacobian = ca.Function("selection", [target], [ca.jacobian(stacked, target)])(zero)
+    rows, cols = jacobian.sparsity().get_triplet()
+    values = np.asarray(jacobian.nonzeros(), dtype=np.float64)
+    row_counts = np.bincount(np.asarray(rows, dtype=int), minlength=stacked.numel())
+    index = np.full(target.numel(), -1, dtype=int)
+    for row, col, value in zip(rows, cols, values):
+        if value == 1.0 and row_counts[row] == 1 and index[col] < 0:
+            index[col] = row
+    if np.any(offset != 0.0) or np.any(index < 0):
+        raise RuntimeError(
+            f"the transcribed {label} vector is not a plain selection of the named samples"
+        )
+    return index
+
+
+def _pack_selection(values: Dict[str, Any], layout, index: np.ndarray) -> np.ndarray:
+    """Stack named numeric values column-major, then select the Opti ordering."""
+
+    flat = []
+    for name, shape in layout:
+        value = np.asarray(values[name], dtype=np.float64)
+        if value.size != shape[0] * shape[1]:
+            raise ValueError(f"{name} must have shape {shape}, got {value.shape}")
+        flat.append(value.reshape(shape).reshape(-1, order="F"))
+    return np.concatenate(flat)[index]
+
+
+def _equality_rows(bounds, p_shape) -> np.ndarray:
+    """Classify constraint rows as equalities (lbg == ubg for any parameters)."""
+
+    rng = np.random.default_rng(0)
+    flags = None
+    for _ in range(2):
+        lbg, ubg = bounds(rng.standard_normal(p_shape))
+        lbg = np.asarray(lbg, dtype=np.float64).reshape(-1)
+        ubg = np.asarray(ubg, dtype=np.float64).reshape(-1)
+        current = (lbg == ubg) & np.isfinite(lbg)
+        if flags is not None and np.any(current != flags):
+            raise RuntimeError("constraint equality pattern depends on parameter values")
+        flags = current
+    return flags
+
+
 class FatropTrajectoryGenerator:
     """
     Trajectory generator using Fatrop solver via Rockit.
@@ -247,7 +319,8 @@ class FatropTrajectoryGenerator:
     - States: position (3), rotation matrix (9)
     - Controls: DHB invariants (4 for linear, 4 for angular)
     - Objective: minimize deviation from demo invariants
-    - Constraints: boundary poses (obstacle avoidance is not implemented)
+    - Constraints: boundary poses, plus optional sphere obstacle slots on
+      the compiled path (``max_obstacles > 0``)
 
     Limitations:
         - ``u_ang`` appears only in the cost (``u_ang - u_ang_demo``) and never
@@ -255,7 +328,9 @@ class FatropTrajectoryGenerator:
           ``demo_ang_invariants``. The OCP does not solve for orientation;
           ``R_end`` pins the linear moving frame, not the tool orientation.
         - The internal ``dt`` parameter is held at ``1/N`` and is unused by
-          the dynamics and objective.
+          the dynamics and objective. Positions advance by ``u_lin[0]`` per
+          sample, so trajectories carry no timing; time-parameterize them
+          downstream.
         - ``w_smoothness`` is not implemented (non-zero raises
           ``NotImplementedError``).
 
@@ -282,6 +357,10 @@ class FatropTrajectoryGenerator:
         w_smoothness: float = 0.0,
         max_iters: int = 300,
         verbose: bool = False,
+        max_obstacles: int = 0,
+        warm_start_mu_init: float = 1.0e-6,
+        feasibility_tol: float = 1.0e-6,
+        obstacle_step_limit_scale: float = 1.5,
     ):
         """
         Initialize the Fatrop trajectory generator.
@@ -297,24 +376,52 @@ class FatropTrajectoryGenerator:
             enable_relational_anchors: Expose a per-stage position anchor
                 parameter and 0/1 mask that ``generate`` accepts through
                 ``anchor_positions`` / ``anchor_mask``.
-            compile_repeated_solve: Compile the OCP once into a CasADi
-                function for repeated solves. Requires
-                ``enable_relational_anchors=True`` (the compiled function
-                exposes the anchor parameters) and raises ``ValueError``
-                otherwise. The warm start is primal only (positions, frame
-                columns, and controls); no dual variables are passed, and
-                every call still runs a full interior-point solve.
+            compile_repeated_solve: Transcribe the OCP once and reuse the
+                resulting NLP solver for repeated solves. Requires
+                ``enable_relational_anchors=True`` (the anchor parameters are
+                inputs of every solve) and raises ``ValueError`` otherwise.
+                By default each call is a cold interior-point solve seeded
+                with the caller's initial guess. With
+                ``generate(warm_start=True)`` the previous solution seeds the
+                next solve and the initial barrier parameter drops to
+                ``warm_start_mu_init``. With FATROP the effective warm start
+                is primal only: the previous constraint multipliers are
+                passed as ``lam_g0``, but CasADi's FATROP interface does not
+                consume them (iterates are identical with and without them).
             w_smoothness: Reserved. A smoothness objective is not
                 implemented, so any non-zero value raises
                 ``NotImplementedError`` instead of being silently ignored.
                 Leave at the default ``0.0``.
             max_iters: Maximum solver iterations
             verbose: Print solver output
+            max_obstacles: Number of persistent sphere obstacle slots. Each
+                slot carries a center, a radius, and a 0/1 active flag as OCP
+                parameters, so obstacles can be added, moved, or removed
+                between solves without rebuilding the graph. While any
+                obstacle is active, every step length is bounded by ``L``
+                (see ``obstacle_step_limit_scale``) and every interior sample
+                must clear ``r + L/2``, which keeps the whole piecewise-linear
+                path outside the sphere (conservative by up to ``L/2``). The
+                start and goal must also clear ``r + L/2``. An inactive slot
+                becomes the constant constraint ``-1 <= 0``. ``0`` (default)
+                adds no constraints. Values above ``0`` require
+                ``compile_repeated_solve=True``.
+            obstacle_step_limit_scale: With active obstacles, the step
+                limit ``L`` is this factor times the longest step of the
+                position reference.
+            warm_start_mu_init: Initial barrier parameter used for
+                warm-started solves.
+            feasibility_tol: Largest constraint violation (boundary,
+                dynamics, and obstacle rows) for which a compiled-path solve
+                reports ``success``. The solver's own convergence flag is
+                returned separately as ``solver_converged``.
 
         Raises:
             ImportError: If Rockit / Fatrop are not installed.
             ValueError: If ``compile_repeated_solve`` is set without
-                ``enable_relational_anchors``.
+                ``enable_relational_anchors``, if ``max_obstacles`` is
+                negative or set without ``compile_repeated_solve``, or if
+                ``warm_start_mu_init`` or ``feasibility_tol`` is not positive.
             NotImplementedError: If ``w_smoothness`` is non-zero.
         """
         if not HAS_ROCKIT:
@@ -341,8 +448,33 @@ class FatropTrajectoryGenerator:
                 "Leave w_smoothness at 0.0."
             )
         self.w_smoothness = 0.0
+        if isinstance(max_obstacles, bool) or int(max_obstacles) != max_obstacles:
+            raise ValueError("max_obstacles must be a non-negative integer")
+        self.max_obstacles = int(max_obstacles)
+        if self.max_obstacles < 0:
+            raise ValueError("max_obstacles must be a non-negative integer")
+        if self.max_obstacles and not self.compile_repeated_solve:
+            raise ValueError(
+                "obstacle slots are parameters of the persistent solver; "
+                "pass compile_repeated_solve=True with max_obstacles > 0"
+            )
+        warm_start_mu_init = float(warm_start_mu_init)
+        if not np.isfinite(warm_start_mu_init) or warm_start_mu_init <= 0.0:
+            raise ValueError("warm_start_mu_init must be finite and positive")
+        self.warm_start_mu_init = warm_start_mu_init
+        feasibility_tol = float(feasibility_tol)
+        if not np.isfinite(feasibility_tol) or feasibility_tol <= 0.0:
+            raise ValueError("feasibility_tol must be finite and positive")
+        self.feasibility_tol = feasibility_tol
+        obstacle_step_limit_scale = float(obstacle_step_limit_scale)
+        if not np.isfinite(obstacle_step_limit_scale) or obstacle_step_limit_scale < 1.0:
+            raise ValueError("obstacle_step_limit_scale must be finite and at least 1")
+        self.obstacle_step_limit_scale = obstacle_step_limit_scale
         self.max_iters = max_iters
         self.verbose = verbose
+        self._repeated = None
+        self._solvers: Dict[Any, Any] = {}
+        self._last_solution: Optional[Dict[str, np.ndarray]] = None
 
         self._build_ocp()
 
@@ -388,6 +520,15 @@ class FatropTrajectoryGenerator:
         if self.enable_relational_anchors:
             p_anchor = ocp.parameter(3, grid="control", include_last=True)
             p_anchor_mask = ocp.parameter(1, grid="control", include_last=True)
+        obstacle_centers = None
+        obstacle_inv_radius_sq = None
+        obstacle_active = None
+        obstacle_step_limit = None
+        if self.max_obstacles:
+            obstacle_centers = ocp.parameter(3, self.max_obstacles)
+            obstacle_inv_radius_sq = ocp.parameter(1, self.max_obstacles)
+            obstacle_active = ocp.parameter(1, self.max_obstacles)
+            obstacle_step_limit = ocp.parameter(1)
 
         # === Dynamics ===
         # Rotation update: R_next = R @ euler_to_rot(euler_angles)
@@ -435,6 +576,28 @@ class FatropTrajectoryGenerator:
         # path shape than the CasADi reconstruction.
         ocp.subject_to(ocp.at_t0(ca.vec(R - R_start) == 0))
         ocp.subject_to(ocp.at_tf(ca.vec(R - R_end) == 0))
+
+        # Persistent sphere obstacle slots. With any obstacle active, every
+        # step length |u_lin[0]| is bounded by L, and every interior sample
+        # must clear r + L / 2. Each point of a straight step lies within L / 2
+        # of one of its endpoints, so the whole piecewise-linear path clears r
+        # (the start and goal are checked against r + L / 2 in ``generate``).
+        # Active rows:   1 - ||p - c||^2 / (r + L/2)^2 <= 0
+        # Parked rows:   the constant -1 <= 0 (strictly positive slack, no
+        # gradient); L is set to a large value so the step bound is inactive.
+        if self.max_obstacles:
+            ocp.subject_to(u_lin[0] - obstacle_step_limit <= 0.0, include_last=False)
+            ocp.subject_to(-u_lin[0] - obstacle_step_limit <= 0.0, include_last=False)
+        for slot in range(self.max_obstacles):
+            active = obstacle_active[0, slot]
+            normalized = (
+                1.0 - ca.sumsqr(p - obstacle_centers[:, slot]) * (obstacle_inv_radius_sq[0, slot])
+            )
+            ocp.subject_to(
+                active * normalized - (1.0 - active) <= 0.0,
+                include_first=False,
+                include_last=False,
+            )
 
         # === Objective ===
         # Minimize deviation from demo invariants while keeping the retargeted
@@ -497,6 +660,10 @@ class FatropTrajectoryGenerator:
         self.p_demo = p_demo
         self.p_anchor = p_anchor
         self.p_anchor_mask = p_anchor_mask
+        self.obstacle_centers = obstacle_centers
+        self.obstacle_inv_radius_sq = obstacle_inv_radius_sq
+        self.obstacle_active = obstacle_active
+        self.obstacle_step_limit = obstacle_step_limit
         if self.compile_repeated_solve:
             # Rockit needs one concrete parameter/initialization assignment to
             # transcribe the OCP.  ``to_function`` then replaces every value
@@ -520,33 +687,56 @@ class FatropTrajectoryGenerator:
             self.ocp.set_initial(self.R_z, np.tile(identity[:, 2, None], (1, N)))
             self.ocp.set_initial(self.u_lin, zero_invariants)
             self.ocp.set_initial(self.u_ang, zero_invariants)
-        self._solve_function = (
-            self._build_repeated_solve_function() if self.compile_repeated_solve else None
-        )
+            if self.max_obstacles:
+                self.ocp.set_value(self.obstacle_centers, np.zeros((3, self.max_obstacles)))
+                self.ocp.set_value(self.obstacle_inv_radius_sq, np.ones((1, self.max_obstacles)))
+                self.ocp.set_value(self.obstacle_active, np.zeros((1, self.max_obstacles)))
+                self.ocp.set_value(self.obstacle_step_limit, _PARKED_STEP_LIMIT)
+        self._repeated = self._build_repeated_solver() if self.compile_repeated_solve else None
+        self._solvers = {}
+        self._last_solution = None
 
-    def _build_repeated_solve_function(self):
-        """Transcribe once into a named CasADi function for online reuse."""
+    def _build_repeated_solver(self) -> Dict[str, Any]:
+        """Transcribe once and expose the NLP for direct, reusable solves.
+
+        Rockit transcribes the OCP into a CasADi ``Opti`` problem whose
+        decision vector and parameter vector are plain selections of the
+        named samples below, so numeric inputs are packed with index maps.
+        Calling ``nlpsol`` directly, instead of through ``Opti.to_function``,
+        exposes the solver status, the iteration count, and the multipliers
+        used for warm starts, and allows an iteration-capped solver on the
+        same transcribed problem without rebuilding the OCP.
+        """
 
         ocp = self.ocp
-        inputs = [
-            ocp.value(self.dt),
-            ocp.value(self.p_start),
-            ocp.value(self.p_end),
-            ocp.value(self.R_start),
-            ocp.value(self.R_end),
-            ocp.sample(self.u_lin_demo, grid="control")[1],
-            ocp.sample(self.u_ang_demo, grid="control")[1],
-            ocp.sample(self.p_demo, grid="control")[1],
-            ocp.sample(self.p_anchor, grid="control")[1],
-            ocp.sample(self.p_anchor_mask, grid="control")[1],
-            ocp.sample(self.p, grid="control")[1],
-            ocp.sample(self.R_x, grid="control")[1],
-            ocp.sample(self.R_y, grid="control")[1],
-            ocp.sample(self.R_z, grid="control")[1],
-            ocp.sample(self.u_lin, grid="control-")[1],
-            ocp.sample(self.u_ang, grid="control-")[1],
+        parameter_exprs = [
+            ("dt", ocp.value(self.dt)),
+            ("p_start", ocp.value(self.p_start)),
+            ("p_end", ocp.value(self.p_end)),
+            ("r_start", ocp.value(self.R_start)),
+            ("r_end", ocp.value(self.R_end)),
+            ("u_lin_demo", ocp.sample(self.u_lin_demo, grid="control")[1]),
+            ("u_ang_demo", ocp.sample(self.u_ang_demo, grid="control")[1]),
+            ("p_demo", ocp.sample(self.p_demo, grid="control")[1]),
+            ("p_anchor", ocp.sample(self.p_anchor, grid="control")[1]),
+            ("p_anchor_mask", ocp.sample(self.p_anchor_mask, grid="control")[1]),
         ]
-        outputs = [
+        if self.max_obstacles:
+            parameter_exprs += [
+                ("obstacle_centers", ocp.value(self.obstacle_centers)),
+                ("obstacle_inv_radius_sq", ocp.value(self.obstacle_inv_radius_sq)),
+                ("obstacle_active", ocp.value(self.obstacle_active)),
+                ("obstacle_step_limit", ocp.value(self.obstacle_step_limit)),
+            ]
+        decision_exprs = [
+            ("p", ocp.sample(self.p, grid="control")[1]),
+            ("rx", ocp.sample(self.R_x, grid="control")[1]),
+            ("ry", ocp.sample(self.R_y, grid="control")[1]),
+            ("rz", ocp.sample(self.R_z, grid="control")[1]),
+            ("u_lin", ocp.sample(self.u_lin, grid="control-")[1]),
+            ("u_ang", ocp.sample(self.u_ang, grid="control-")[1]),
+        ]
+        output_exprs = [
             ocp.sample(self.p, grid="control")[1],
             ocp.sample(self.R_x, grid="control")[1],
             ocp.sample(self.R_y, grid="control")[1],
@@ -554,30 +744,229 @@ class FatropTrajectoryGenerator:
             ocp.sample(self.u_lin, grid="control")[1],
             ocp.sample(self.u_ang, grid="control")[1],
         ]
-        return ocp.to_function(
-            f"persistent_fatrop_{id(self)}",
-            inputs,
-            outputs,
-            [
-                "dt",
-                "p_start",
-                "p_end",
-                "r_start",
-                "r_end",
-                "u_lin_demo",
-                "u_ang_demo",
-                "p_demo",
-                "p_anchor",
-                "p_anchor_mask",
-                "p_init",
-                "rx_init",
-                "ry_init",
-                "rz_init",
-                "u_lin_init",
-                "u_ang_init",
-            ],
-            ["positions", "rx", "ry", "rz", "u_lin", "u_ang"],
+        opti = ocp._method.opti
+        x_sym = opti.x
+        p_sym = opti.p
+        bounds = ca.Function("bounds", [p_sym], [opti.lbg, opti.ubg])
+        return {
+            "nlp": {"x": x_sym, "p": p_sym, "f": opti.f, "g": opti.g},
+            "parameter_layout": [(name, expr.shape) for name, expr in parameter_exprs],
+            "parameter_index": _selection_index(parameter_exprs, p_sym, "parameter"),
+            "decision_layout": [(name, expr.shape) for name, expr in decision_exprs],
+            "decision_index": _selection_index(decision_exprs, x_sym, "decision"),
+            "unpack": ca.Function(
+                "unpack",
+                [x_sym, p_sym],
+                output_exprs,
+                ["x", "p"],
+                ["positions", "rx", "ry", "rz", "u_lin", "u_ang"],
+            ),
+            "bounds": bounds,
+            "constraints": ca.Function("constraints", [x_sym, p_sym], [opti.g]),
+            "equality": _equality_rows(bounds, p_sym.shape),
+        }
+
+    def _nlp_solver(self, max_iter: int, mu_init: Optional[float]):
+        """Return a cached NLP solver for one iteration cap and initial barrier.
+
+        ``mu_init=None`` keeps the solver's default (cold start).
+        """
+
+        key = (int(max_iter), None if mu_init is None else float(mu_init))
+        warm = mu_init is not None
+        if key in self._solvers:
+            return self._solvers[key]
+        repeated = self._repeated
+        if self.use_fatrop:
+            inner: Dict[str, Any] = {
+                "print_level": 1 if self.verbose else 0,
+                "max_iter": int(max_iter),
+            }
+            if warm:
+                inner["mu_init"] = float(mu_init)
+            options = {
+                "expand": True,
+                "print_time": self.verbose,
+                "error_on_fail": False,
+                "structure_detection": "auto",
+                "equality": [bool(flag) for flag in repeated["equality"]],
+                "fatrop": inner,
+            }
+            plugin = "fatrop"
+        else:
+            inner = {
+                "print_level": 5 if self.verbose else 0,
+                "max_iter": int(max_iter),
+            }
+            if warm:
+                inner.update(
+                    {
+                        "warm_start_init_point": "yes",
+                        "mu_init": float(mu_init),
+                        "warm_start_bound_push": 1.0e-9,
+                        "warm_start_mult_bound_push": 1.0e-9,
+                    }
+                )
+            options = {
+                "expand": True,
+                "print_time": self.verbose,
+                "error_on_fail": False,
+                "ipopt": inner,
+            }
+            plugin = "ipopt"
+        solver = ca.nlpsol(
+            f"persistent_{plugin}_{id(self)}_{len(self._solvers)}",
+            plugin,
+            repeated["nlp"],
+            options,
         )
+        self._solvers[key] = solver
+        return solver
+
+    def _obstacle_slot_values(
+        self,
+        centers: Optional[np.ndarray],
+        radii: Optional[np.ndarray],
+        position_reference: Optional[np.ndarray] = None,
+        start_pos: Optional[np.ndarray] = None,
+        goal_pos: Optional[np.ndarray] = None,
+    ) -> Dict[str, np.ndarray]:
+        """Validate active obstacles and fill the slot parameters.
+
+        With active obstacles the step limit is ``obstacle_step_limit_scale``
+        times the longest step of ``position_reference``, and each sphere is
+        inflated by half of it; parked slots and an inactive step bound use
+        placeholder values that keep their rows constant or slack.
+        """
+
+        if centers is None and radii is None:
+            centers = np.zeros((0, 3))
+            radii = np.zeros(0)
+        elif centers is None or radii is None:
+            raise ValueError("obstacle_centers and obstacle_radii must be passed together")
+        centers = np.asarray(centers, dtype=np.float64).reshape(-1, 3)
+        radii = np.asarray(radii, dtype=np.float64).reshape(-1)
+        if len(centers) != len(radii):
+            raise ValueError("obstacle_centers and obstacle_radii must have the same length")
+        if len(radii) > self.max_obstacles:
+            raise ValueError(
+                f"{len(radii)} obstacles exceed the {self.max_obstacles} persistent slots"
+            )
+        if not np.all(np.isfinite(centers)):
+            raise ValueError("obstacle centers must be finite")
+        if not np.all(np.isfinite(radii)) or np.any(radii <= 0.0):
+            raise ValueError("obstacle radii must be finite and positive")
+        if not self.max_obstacles:
+            return {}
+        slot_centers = np.zeros((3, self.max_obstacles))
+        slot_inv_radius_sq = np.ones((1, self.max_obstacles))
+        slot_active = np.zeros((1, self.max_obstacles))
+        count = len(radii)
+        step_limit = _PARKED_STEP_LIMIT
+        if count:
+            reference = np.asarray(position_reference, dtype=np.float64)
+            longest = float(np.max(np.linalg.norm(np.diff(reference, axis=0), axis=1)))
+            step_limit = self.obstacle_step_limit_scale * max(longest, 1.0e-9)
+            effective = radii + 0.5 * step_limit
+            for label, point in (("start", start_pos), ("goal", goal_pos)):
+                distance = np.linalg.norm(np.asarray(point, dtype=np.float64) - centers, axis=1)
+                if np.any(distance < effective):
+                    raise ValueError(
+                        f"{label} position is closer than radius + step_limit / 2 "
+                        f"({step_limit:.4g} m step limit) to an obstacle"
+                    )
+            slot_centers[:, :count] = centers.T
+            slot_inv_radius_sq[0, :count] = 1.0 / effective**2
+            slot_active[0, :count] = 1.0
+        return {
+            "obstacle_centers": slot_centers,
+            "obstacle_inv_radius_sq": slot_inv_radius_sq,
+            "obstacle_active": slot_active,
+            "obstacle_step_limit": np.array([[step_limit]]),
+        }
+
+    def _solve_repeated(
+        self,
+        parameters: Dict[str, Any],
+        initial: Dict[str, Any],
+        *,
+        warm_start: bool,
+        max_iter: int,
+        mu_init: Optional[float] = None,
+    ) -> "tuple[Dict[str, Any], Dict[str, Any]]":
+        """Run one solve on the persistent NLP and keep it as the next warm start."""
+
+        repeated = self._repeated
+        p_value = _pack_selection(
+            parameters, repeated["parameter_layout"], repeated["parameter_index"]
+        )
+        warm = bool(warm_start) and self._last_solution is not None
+        if warm:
+            x0 = self._last_solution["x"]
+            lam_g0 = self._last_solution["lam_g"]
+        else:
+            x0 = _pack_selection(initial, repeated["decision_layout"], repeated["decision_index"])
+            lam_g0 = np.zeros(repeated["equality"].shape[0])
+        lbg, ubg = repeated["bounds"](p_value)
+        solver = self._nlp_solver(
+            max_iter,
+            (self.warm_start_mu_init if mu_init is None else mu_init) if warm else None,
+        )
+        raw = solver(x0=x0, p=p_value, lbg=lbg, ubg=ubg, lam_g0=lam_g0)
+        stats = solver.stats()
+        x_value = np.asarray(raw["x"], dtype=np.float64).reshape(-1)
+        lam_g = np.asarray(raw["lam_g"], dtype=np.float64).reshape(-1)
+        solved = repeated["unpack"](x=x_value, p=p_value)
+        converged = bool(stats.get("success", False))
+        g_value = np.asarray(repeated["constraints"](x_value, p_value), dtype=np.float64)
+        lbg_value = np.asarray(lbg, dtype=np.float64)
+        ubg_value = np.asarray(ubg, dtype=np.float64)
+        violation = np.maximum(lbg_value - g_value, g_value - ubg_value)
+        max_violation = float(np.max(violation, initial=0.0))
+        if not np.isfinite(max_violation):
+            max_violation = float("inf")
+        # The solver's own flag can report convergence at an acceptable level
+        # that still leaves boundary or obstacle constraints violated, so a
+        # solve only counts as successful when it is also feasible.
+        success = converged and max_violation <= self.feasibility_tol
+        # Keep the iterate as the next warm start when it is a successful
+        # solve, or an explicitly iteration-capped (real-time) update, which
+        # is meant to be continued. A failed full solve is not kept, so one
+        # bad request cannot poison later warm starts.
+        capped = int(max_iter) < int(self.max_iters)
+        finite = bool(np.all(np.isfinite(x_value)) and np.all(np.isfinite(lam_g)))
+        if finite and (success or capped):
+            self._last_solution = {"x": x_value, "lam_g": lam_g}
+        iterations = int(stats.get("iter_count", 0))
+        if self.use_fatrop:
+            # FATROP reports iter_count = 0 when it stops unconverged; it
+            # evaluates the Hessian once per iteration, so use that count.
+            fatrop_stats = stats.get("fatrop", {})
+            if not converged:
+                iterations = max(iterations, int(fatrop_stats.get("eval_hess_count", 0)))
+            status = (
+                f"{stats.get('unified_return_status', 'unknown')} "
+                f"(fatrop return_flag {fatrop_stats.get('return_flag', 'unknown')})"
+            )
+        else:
+            status = str(stats.get("return_status", "unknown"))
+        info = {
+            "iterations": iterations,
+            "solver_status": status,
+            "warm_started": warm,
+            "iteration_cap": int(max_iter),
+            "iteration_cap_reached": (not converged) and iterations >= int(max_iter),
+            "solver_converged": converged,
+            "objective": float(np.asarray(raw["f"], dtype=np.float64).reshape(-1)[0]),
+            "max_constraint_violation": max_violation,
+            "success": success,
+        }
+        return solved, info
+
+    def reset_warm_start(self) -> None:
+        """Forget the stored solution so the next warm-start request runs cold."""
+
+        self._last_solution = None
 
     def generate(
         self,
@@ -592,6 +981,11 @@ class FatropTrajectoryGenerator:
         position_reference: Optional[np.ndarray] = None,
         anchor_positions: Optional[np.ndarray] = None,
         anchor_mask: Optional[np.ndarray] = None,
+        obstacle_centers: Optional[np.ndarray] = None,
+        obstacle_radii: Optional[np.ndarray] = None,
+        warm_start: bool = False,
+        max_iter: Optional[int] = None,
+        warm_start_mu_init: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         Generate trajectory by solving OCP with Fatrop.
@@ -605,6 +999,24 @@ class FatropTrajectoryGenerator:
             goal_rot: Goal rotation matrix (3, 3)
             init_positions: Initial guess for positions (N+1, 3)
             init_rotations: Initial guess for rotations (N+1, 3, 3)
+            obstacle_centers: Active sphere obstacle centers (K, 3) with
+                ``K <= max_obstacles``. Remaining slots are parked. The start
+                and goal must clear each radius plus half the step limit.
+                Compiled path only.
+            obstacle_radii: Active sphere obstacle radii (K,), finite and
+                positive. Compiled path only.
+            warm_start: Seed the solve with the previous solution of this
+                generator and the reduced initial barrier parameter
+                ``warm_start_mu_init``. Falls back to the cold initial guess
+                when there is no previous solution. Compiled path only.
+            max_iter: Iteration cap for this call (defaults to
+                ``max_iters``). A small cap with ``warm_start=True`` gives a
+                real-time-iteration style update; the result can be
+                unconverged (``success`` is False) and is still stored as the
+                next warm start. A failed uncapped solve is not stored.
+                Compiled path only.
+            warm_start_mu_init: Per-call override of the initial barrier
+                parameter for a warm-started solve. Compiled path only.
 
         Returns:
             Dictionary with:
@@ -613,7 +1025,12 @@ class FatropTrajectoryGenerator:
                 - linear_invariants: (N, 4) optimized linear invariants
                 - angular_invariants: (N, 4) optimized angular invariants
                 - solve_time: solver time in seconds
-                - success: whether solve succeeded
+                - success: whether solve succeeded (on the compiled path, the
+                  solver converged and every constraint is within
+                  ``feasibility_tol``)
+                - iterations, solver_status, warm_started, iteration_cap,
+                  iteration_cap_reached, solver_converged, objective,
+                  max_constraint_violation: compiled path only
         """
         N = self.N
 
@@ -662,6 +1079,27 @@ class FatropTrajectoryGenerator:
                 raise ValueError(f"anchor_mask must be non-negative with shape ({N},)")
         elif anchor_positions is not None or anchor_mask is not None:
             raise ValueError("anchor parameters require enable_relational_anchors=True")
+        if self._repeated is None and (
+            obstacle_centers is not None
+            or obstacle_radii is not None
+            or warm_start
+            or max_iter is not None
+            or warm_start_mu_init is not None
+        ):
+            raise ValueError(
+                "obstacle slots, warm_start, and max_iter require compile_repeated_solve=True"
+            )
+        obstacle_values = self._obstacle_slot_values(
+            obstacle_centers, obstacle_radii, position_reference, start_pos, goal_pos
+        )
+        if max_iter is not None:
+            if isinstance(max_iter, bool) or int(max_iter) != max_iter or int(max_iter) < 1:
+                raise ValueError("max_iter must be a positive integer")
+            max_iter = int(max_iter)
+        if warm_start_mu_init is not None:
+            warm_start_mu_init = float(warm_start_mu_init)
+            if not np.isfinite(warm_start_mu_init) or warm_start_mu_init <= 0.0:
+                raise ValueError("warm_start_mu_init must be finite and positive")
 
         if init_rotations is not None:
             rotation_initial = np.asarray(init_rotations, dtype=np.float64)[:N]
@@ -670,31 +1108,37 @@ class FatropTrajectoryGenerator:
 
         # Solve
         t0 = time.perf_counter()
-        if self._solve_function is not None:
-            try:
-                solved = self._solve_function(
-                    dt=1.0 / N,
-                    p_start=start_pos,
-                    p_end=goal_pos,
-                    r_start=start_rot,
-                    r_end=goal_rot,
-                    u_lin_demo=demo_lin_invariants.T,
-                    u_ang_demo=demo_ang_invariants.T,
-                    p_demo=position_reference.T,
-                    p_anchor=anchor_positions.T,
-                    p_anchor_mask=anchor_mask[None, :],
-                    p_init=position_initial.T,
-                    rx_init=rotation_initial[:, :, 0].T,
-                    ry_init=rotation_initial[:, :, 1].T,
-                    rz_init=rotation_initial[:, :, 2].T,
-                    u_lin_init=demo_lin_invariants[:-1].T,
-                    u_ang_init=demo_ang_invariants[:-1].T,
-                )
-                success = True
-            except Exception as e:
-                if self.verbose:
-                    print(f"Compiled solve failed: {e}")
-                raise
+        solver_info: Dict[str, Any] = {}
+        if self._repeated is not None:
+            parameters = {
+                "dt": 1.0 / N,
+                "p_start": start_pos,
+                "p_end": goal_pos,
+                "r_start": start_rot,
+                "r_end": goal_rot,
+                "u_lin_demo": demo_lin_invariants.T,
+                "u_ang_demo": demo_ang_invariants.T,
+                "p_demo": position_reference.T,
+                "p_anchor": anchor_positions.T,
+                "p_anchor_mask": anchor_mask[None, :],
+                **obstacle_values,
+            }
+            initial = {
+                "p": position_initial.T,
+                "rx": rotation_initial[:, :, 0].T,
+                "ry": rotation_initial[:, :, 1].T,
+                "rz": rotation_initial[:, :, 2].T,
+                "u_lin": demo_lin_invariants[:-1].T,
+                "u_ang": demo_ang_invariants[:-1].T,
+            }
+            solved, solver_info = self._solve_repeated(
+                parameters,
+                initial,
+                warm_start=bool(warm_start),
+                max_iter=self.max_iters if max_iter is None else max_iter,
+                mu_init=warm_start_mu_init,
+            )
+            success = bool(solver_info.pop("success"))
         else:
             self.ocp.set_value(self.dt, 1.0 / N)
             self.ocp.set_value(self.p_start, start_pos)
@@ -723,7 +1167,7 @@ class FatropTrajectoryGenerator:
                 sol = self.ocp.non_converged_solution
         solve_time = time.perf_counter() - t0
 
-        if self._solve_function is not None:
+        if self._repeated is not None:
             positions = np.asarray(solved["positions"], dtype=np.float64).T
             r_x = np.asarray(solved["rx"], dtype=np.float64).T
             r_y = np.asarray(solved["ry"], dtype=np.float64).T
@@ -746,6 +1190,7 @@ class FatropTrajectoryGenerator:
             "angular_invariants": ang_inv[:-1],  # (N-1, 4) - controls
             "solve_time": solve_time,
             "success": success,
+            **solver_info,
         }
 
 
