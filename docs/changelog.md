@@ -72,6 +72,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (single-path source to coupled pairs), `BimanualSkillCapsule`,
   `relative_pose_motion`, `coupled_arc_length` and `pose_errors`.
 
+- Obstacle-relative detour templates, an analytical arm proxy, and a typed
+  handoff to a downstream whole-body certifier in `dhb_xr.optimization`.
+  `collision_edge_frames` builds a local frame per blocked run from the
+  entry-to-exit chord and the ESDF normal, and `splice_detour` /
+  `size_detour` / `plan_detour` add a C2 plateau offset along a template
+  direction (`over`, `left`, `right`, `over_left`, `over_right`, `under`)
+  inside a padded window, so endpoints and tangents are exact and the relative detour
+  is identical under rigid transforms of the path and obstacles.
+  `evaluate_arm_proxy` places the elbow on its analytic swivel circle, checks
+  upper-arm and forearm capsules against the ESDF, and picks a smooth swivel
+  sequence (conservative clearance by default). `HandPathCandidate`,
+  `CertifierHandoff`, `CertifierVerdict` and the `WholeBodyCertifier`
+  protocol define the handoff, with JSON round trips;
+  `select_homotopy_diverse_top_k` takes the best candidate per homotopy class
+  and fills by score; `propose_detour_candidates` and `score_hand_path` tie
+  the pieces together. NumPy only.
+
 - Persistent sphere obstacle slots, warm starts, and capped real-time updates
   for `PersistentRelationalFatropRetargeter` (development preview).
   `max_obstacles=K` (default `0`, no change) pre-allocates `K` slots whose

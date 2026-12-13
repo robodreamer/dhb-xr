@@ -21,6 +21,7 @@ not imply a higher one.
 | Raw-SE(3) endpoint and relational controls | Prevents comparisons against weak replay baselines. | Included in isolated synthetic screens. | Increases scientific credibility even when the control wins; should remain in future evaluations. |
 | Persistent matched relational FATROP | Reuses one parameterized solve surface and compares DHB versus Cartesian regularization under matched structure. | Solver tests and exploratory oracle-anchor benchmark. | Potential runtime and representation value; current orientation policy limits the scientific claim to linear path geometry. |
 | Persistent FATROP obstacle slots, warm starts, and capped updates | Moves sphere obstacles between requests with no OCP rebuild, and cuts repeated-request latency with primal warm starts. | Unit and real CPU FATROP tests plus an exploratory tracking screen (below). | Path-level sphere clearance only; capped 1-3 iteration updates are unconverged previews, not certified motions. |
+| Obstacle-relative detour templates, analytical arm proxy, and certifier handoff | Proposes several hand paths in different homotopy classes around obstacles, filters them with a cheap elbow-capsule model, and hands the best few to a downstream whole-body certifier through a typed, serializable contract. | Unit tests plus synthetic sphere-scene screens (below). | Hand-path and arm-proxy clearance only; whole-body collision, joint limits, and balance stay with the downstream certifier. |
 | VLA relative-action positioning | Treats initial-frame relative SE(3) chunks as a strong invariant baseline and states what DHB-XR adds around them. | Algebraic invariance argument, runnable frame-transform fixture, and package capability matrix. | Supports a systems-integration claim only; a matched learned-policy study is still required before claiming better VLA success or data efficiency. |
 | Lazy package exports | Keeps contract/executor imports free of plotting and solver stacks. | Import-isolation tests. | Clear integration value for lightweight consumers and deployment processes. |
 | Dense oriented-payload gate | Screens orientation-dependent payload/fixture interference. | Scalar/vector parity and benchmark coverage. | Better than TCP-only clearance, but still excludes robot links, swept continuous time, and dynamics. |
@@ -178,6 +179,29 @@ Reading the results:
   bounded-latency previews that must be followed by a converged solve or an
   external safety check, and do not use them in `cartesian` mode.
 - These are TCP-path spheres only: no robot links, swept volumes, or dynamics.
+
+## Detour templates, arm proxy, and certifier handoff
+
+Synthetic sphere scenes on CPU (NumPy only), 80-sample hand paths, 2 cm hand
+safety margin. These are isolated component checks, not task evidence.
+
+| Check | Setup | Result |
+| --- | --- | --- |
+| Detour SE(3) invariance | 1, 2 and 3 spheres (6, 36 and 216 template candidates), 100 random rigid transforms each | max relative position error 3.2e-15 m, max segment-tangent error 8.8e-14, clearance difference 4.8e-16 m; same candidate ids and homotopy labels |
+| Detour boundary | all candidates above | endpoint error 0.0 m; start and goal segment directions unchanged (0.0); every candidate clears the 2 cm margin |
+| Arm-proxy accuracy | 200 random scenes, 13 swivel angles, 6 query points per link, vs exact capsule-sphere distance | median error 0.42 mm, p99 10.4 mm, max 27.6 mm (sampling can only overestimate); dense 201-point sampling agrees with the exact distance |
+| Arm-proxy false negatives | same pairs (83,851 of 208,000 colliding) | raw sampling 1.85%; default conservative mode 0 (it underestimates by at most 30 mm) |
+| Swivel avoidance | 500 scenes where the hand clears 2 cm but the nominal elbow-down arm collides | 500 of 500 collision-free after the swivel sweep, all confirmed with exact distances |
+| Arm-proxy runtime | 80 samples, 13 swivel angles | 3.4 ms median per path |
+| Top-K diversity | 50 scenes with 2 to 3 spheres, 4 templates, arm proxy on, K = 8 | median 8 distinct classes (minimum 4, mean 7.4); every scene got min(8, feasible classes) distinct classes; median 55 ms per scene including all candidates |
+| Handoff round trip | every selected handoff | JSON round trip is exact |
+
+Limits: the sector label is a geometric proxy for the homotopy class around
+each blocked run, not a topological invariant of the scene. Templates move
+positions only (orientations are carried over), windows never include the
+first or last segment, and a blocked start or goal raises `DetourError`. The
+arm proxy has no IK, joint limits, self-collision, or balance model and treats
+the hand point as the wrist centre.
 
 ## Claim-to-benchmark matrix
 

@@ -5,11 +5,40 @@ from typing import Any, Dict, Optional
 import numpy as np
 
 from dhb_xr.core.types import DHBMethod
+from dhb_xr.optimization.arm_proxy import (
+    ArmProxyModel,
+    ArmProxyResult,
+    elbow_positions,
+    evaluate_arm_proxy,
+)
 from dhb_xr.optimization.casadi_solver import (
     _reject_collision_constraints,
 )
 from dhb_xr.optimization.casadi_solver import (
     generate_trajectory as generate_trajectory_ipopt,
+)
+from dhb_xr.optimization.certifier_handoff import (
+    CertifierHandoff,
+    CertifierVerdict,
+    HandoffContractError,
+    HandPathCandidate,
+    PathScore,
+    WholeBodyCertifier,
+    score_hand_path,
+    select_homotopy_diverse_top_k,
+)
+from dhb_xr.optimization.detour_templates import (
+    DEFAULT_DETOUR_TEMPLATES,
+    CollisionEdgeFrame,
+    DetourError,
+    DetourResult,
+    DetourTemplate,
+    collision_edge_frames,
+    homotopy_signature,
+    plan_detour,
+    propose_detour_candidates,
+    size_detour,
+    splice_detour,
 )
 from dhb_xr.optimization.nullspace_bender import (
     BendBasis,
@@ -36,6 +65,29 @@ __all__ = [
     "decode_linear_positions",
     "homotopy_seed",
     "shoot_single_homotopy",
+    "ArmProxyModel",
+    "ArmProxyResult",
+    "elbow_positions",
+    "evaluate_arm_proxy",
+    "CertifierHandoff",
+    "CertifierVerdict",
+    "HandoffContractError",
+    "HandPathCandidate",
+    "PathScore",
+    "WholeBodyCertifier",
+    "score_hand_path",
+    "select_homotopy_diverse_top_k",
+    "DEFAULT_DETOUR_TEMPLATES",
+    "CollisionEdgeFrame",
+    "DetourError",
+    "DetourResult",
+    "DetourTemplate",
+    "collision_edge_frames",
+    "homotopy_signature",
+    "plan_detour",
+    "propose_detour_candidates",
+    "size_detour",
+    "splice_detour",
 ]
 
 try:

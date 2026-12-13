@@ -138,6 +138,68 @@ joint limits or reachability.
 `NotImplementedError`: no trajectory backend enforces obstacles. Generate the
 trajectory first, then bend it with the functions above.
 
+## Obstacle-Relative Detours, Arm Proxy, and Certifier Handoff
+
+These three modules sit after bending and shooting. They produce several
+ESDF-cleared hand paths in different homotopy classes, filter them with a cheap
+arm model, and hand the best few to a downstream whole-body safety certifier.
+DHB-XR never claims whole-body feasibility.
+
+**Detour templates** (`dhb_xr.optimization.detour_templates`). For each run of
+samples inside the safety margin, `collision_edge_frames` builds a local frame
+`E = [t b n]`: `t` is the entry-to-exit chord of a padded splice window, `n`
+is the ESDF gradient at the deepest sample made orthogonal to `t` (pointing
+away from the obstacle), and `b = n x t`. A `DetourTemplate` is a direction
+in that frame; splicing adds `h * w * E @ d` to the window samples, where the
+weight `w` rises from 0 to 1 over the entry pad (C2 smootherstep in the seed's
+arc length), stays at 1 over the blocked run, and falls back to 0 over the exit
+pad. Samples outside the window are untouched, so the start and goal positions
+and tangents are exact, and the splice is C2 at the window edges. The frame is built only from the path and the field, so the
+relative detour is identical (to floating point) under any rigid transform of
+`(path, obstacle)`. The default bank is `over` (`+n`), `left` / `right`
+(`+b` / `-b`), `over_left`, `over_right` and `under` (`-n`); these names are
+directions in the local edge frame, not world directions. `size_detour` finds
+the smallest amplitude that clears the margin. For a head-on approach on a
+straight window, pass `gauge_up` (and transform it with the scene).
+
+**Arm proxy** (`dhb_xr.optimization.arm_proxy`). `evaluate_arm_proxy` treats
+each hand sample as a wrist centre, puts the elbow on its analytic circle
+around the shoulder-wrist line (swivel angle `psi`, `psi = 0` is elbow down),
+checks upper-arm and forearm capsules against the ESDF for a set of swivel
+angles in one batched call, and picks one swivel per sample with a Viterbi pass
+that limits swivel jumps. By default the capsule clearance subtracts half the
+query spacing, so for an exact ESDF the proxy never reports a colliding arm as
+clear. It has no IK, joint limits, self-collision or balance model.
+
+**Handoff contract** (`dhb_xr.optimization.certifier_handoff`).
+`HandPathCandidate` carries the path, arc-length progress, homotopy class and
+per-obstacle signature, hand clearance, the arm-proxy summary, endpoint error
+and score. `select_homotopy_diverse_top_k` takes the best candidate of each
+class, then fills by score (ties break on `candidate_id`). `CertifierHandoff`
+bundles the selection with a schema version and round-trips through JSON; a
+certifier implementing the `WholeBodyCertifier` protocol answers with one
+`CertifierVerdict` per candidate (`certified`, optional joint trajectory, or
+the first `collision` / `limit` / `balance` violation).
+
+```python
+import numpy as np
+from dhb_xr.optimization import (
+    ArmProxyModel, CertifierHandoff, SphereESDF,
+    propose_detour_candidates, select_homotopy_diverse_top_k,
+)
+
+s = np.linspace(0.0, 1.0, 80)
+path = np.stack([0.6 * s, 0.05 * np.sin(np.pi * s), 0 * s], axis=1)
+esdf = SphereESDF(np.array([[0.165, 0.04, 0.0, 0.025], [0.44, 0.04, 0.0, 0.025]]))
+arm = ArmProxyModel(shoulder=np.array([0.3, -0.35, 0.1]))
+
+candidates = propose_detour_candidates(path, esdf, arm_model=arm, safety_margin_m=0.02)
+top = select_homotopy_diverse_top_k(candidates, k=8, min_hand_clearance_m=0.02)
+handoff = CertifierHandoff(tuple(top), k=8, safety_margin_m=0.02)
+print([c.homotopy_class for c in top])       # 8 distinct classes, e.g. 'over|over'
+payload = handoff.to_json()                  # send to the whole-body certifier
+```
+
 ## API Surface
 
 Public facade:
@@ -193,3 +255,17 @@ Bending and shooting:
 - `dhb_xr.optimization.homotopy_seed`
 - `dhb_xr.optimization.BendBasis`, `BendResult`, `ShootResult`, `SphereESDF`
 - `dhb_xr.optimization.export_casadi_decode.build_bend_function`
+
+Detours, arm proxy, and certifier handoff:
+
+- `dhb_xr.optimization.collision_edge_frames`, `CollisionEdgeFrame`
+- `dhb_xr.optimization.DetourTemplate`, `DEFAULT_DETOUR_TEMPLATES`
+- `dhb_xr.optimization.splice_detour`, `size_detour`, `plan_detour`,
+  `DetourResult`, `DetourError`
+- `dhb_xr.optimization.homotopy_signature`, `propose_detour_candidates`
+- `dhb_xr.optimization.ArmProxyModel`, `evaluate_arm_proxy`, `ArmProxyResult`,
+  `elbow_positions`
+- `dhb_xr.optimization.HandPathCandidate`, `CertifierVerdict`,
+  `CertifierHandoff`, `WholeBodyCertifier`, `HandoffContractError`
+- `dhb_xr.optimization.select_homotopy_diverse_top_k`, `score_hand_path`,
+  `PathScore`
