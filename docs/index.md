@@ -84,7 +84,7 @@ on SE(3)"**.
 - **Trajectory generation**: FATROP-first boundary adaptation with explicit fallback policy
 - **CusADi GPU decode**: Optional fixed-horizon decode libraries for `50`, `80`, `100`, `150`, and `200` samples
 - **Tokenization**: VQ-VAE / RVQ for DHB-Token (VLA action representation)
-- **Motion database**: Storage, similarity (L2, DTW), and retrieval
+- **Motion database**: Storage, similarity (roll-invariant, L2, DTW), and retrieval
 - **Imitation learning**: Invariant matching, SE(3) geodesic, and hybrid losses
 - **Robust encoding**: Handles reversals, zero-motion segments, and frame alignment issues
 

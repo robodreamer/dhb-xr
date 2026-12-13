@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Roll-invariant retrieval for DHB-DR invariants:
+  `dhb_xr.database.roll_invariant_distance` is the L2 distance minimized over
+  one constant roll angle per linear and angular block (closed-form 2-D
+  Procrustes on the `(ry, rz)` rotation-vector components), and
+  `roll_alignment` returns the optimal angles. The roll gauge of
+  trajectory-relative frames is set by the first few samples and is poorly
+  determined under position noise or a nearly straight start; turning it by a
+  constant only rotates every `(ry, rz)` pair, so this distance removes it
+  exactly while keeping step lengths, bend magnitudes, and torsion. On 12 path
+  classes under random SE(3) moves with Savitzky-Golay smoothing, rotated top-1
+  retrieval at sigma = 2 mm rises from 87.3% to 100% (600 queries; 93.3% to
+  100% on the 60-query reference seed), and clean retrieval stays at 100%.
+- `MotionDatabase(retrieval_metric=...)` and
+  `PrimitiveMemory(retrieval_metric=...)` select `"roll_invariant"` or the
+  previous flat `"l2"` distance; `MotionDatabase.load` and
+  `PrimitiveMemory.load` accept a `retrieval_metric` override.
+  `MotionDatabase(initial_frame_method="svd")` forwards the SVD initial-frame
+  gauge to `encode_dhb_dr`.
 - Opt-in noise-robust preprocessing for DHB and DHB-TI encoding:
   `estimate_noise_sigma`, `savgol_smooth_trajectory` and
   `smooth_and_resample_by_arclength` in `dhb_xr.preprocessing` smooth
@@ -79,6 +97,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compiled path.
 
 ### Changed
+- `MotionDatabase` (double-reflection, without FAISS) and `PrimitiveMemory`
+  now rank by `retrieval_metric="roll_invariant"` by default. Stored
+  invariants are unchanged. `MotionDatabase(use_faiss=True)` and
+  `dhb_method="original"` keep `"l2"` (FAISS ranks by flat L2 only), and the
+  FAISS index is only queried with `"l2"`. Saved databases and memories record
+  the metric; files saved without it load with `"l2"` so their rankings are
+  reproduced exactly. Pass `retrieval_metric="l2"` to keep the previous
+  ranking for new databases and memories.
 - `ObjectCentricSkillCapsule.from_dict` now rejects payloads that carry a
   `capsule_kind` field (for example a saved `BimanualSkillCapsule`) with
   `PrimitiveContractError` instead of failing on a missing key. Existing

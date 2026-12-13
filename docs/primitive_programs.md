@@ -347,6 +347,12 @@ similarity. Motions are encoded with trajectory-relative initial frames by
 default, so geometric ranking does not depend on the world orientation of a
 demonstration; `PrimitiveMemory(use_default_initial_frames=True)` restores the
 legacy identity-axis encoding.
+Geometric ranking uses `retrieval_metric="roll_invariant"` by default, which
+factors out the poorly determined roll gauge of the transported DHB-DR frames
+so noisy or nearly straight demonstrations still rank with their own shape;
+`PrimitiveMemory(retrieval_metric="l2")` restores the flat L2 distance. Saved
+memories record the metric, and memories saved before it was recorded load
+with `"l2"` (override with `PrimitiveMemory.load(path, retrieval_metric=...)`).
 
 ```python
 from dhb_xr.primitives import (

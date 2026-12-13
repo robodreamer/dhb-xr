@@ -12,7 +12,11 @@ from typing import Any, Mapping, Optional
 import numpy as np
 
 from dhb_xr.core.types import DHBMethod, EncodingMethod
-from dhb_xr.database.similarity import invariant_distance
+from dhb_xr.database.motion_db import resolve_retrieval_metric
+from dhb_xr.database.similarity import (
+    _roll_invariant_distances,
+    invariant_distance,
+)
 from dhb_xr.encoder.dhb_dr import encode_dhb_dr
 from dhb_xr.primitives.contracts import (
     EvidenceLevel,
@@ -159,11 +163,25 @@ class PrimitiveMemory:
     (``use_default_initial_frames=False``) so geometric ranking does not depend
     on the world orientation of a demonstration. Pass
     ``use_default_initial_frames=True`` for the legacy identity-axis encoding.
+
+    Geometric ranking uses ``retrieval_metric="roll_invariant"`` by default
+    (:func:`dhb_xr.database.similarity.roll_invariant_distance`), which factors
+    out the poorly determined roll gauge of the transported frames so ranking
+    stays stable under position noise and nearly straight starts. Pass
+    ``retrieval_metric="l2"`` for the legacy flat L2 distance. Stored
+    invariants are identical under both metrics.
     """
 
-    def __init__(self, *, use_default_initial_frames: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        use_default_initial_frames: bool = False,
+        retrieval_metric: Optional[str] = None,
+    ) -> None:
         self._records: dict[str, PrimitiveMemoryRecord] = {}
         self.use_default_initial_frames = bool(use_default_initial_frames)
+        self.retrieval_metric = resolve_retrieval_metric(retrieval_metric)
+        self._roll_cache: dict[str, Any] = {}
 
     def __len__(self) -> int:
         return len(self._records)
@@ -266,17 +284,27 @@ class PrimitiveMemory:
                     continue
                 geometric_distance = 0.0
             else:
-                geometric_distance = invariant_distance(query_invariants, record.invariants)
+                geometric_distance = self._geometric_distance(
+                    query_invariants, record.invariants, record.entry_id
+                )
             penalty = 0.0 if signature_matches else float(semantic_mismatch_penalty)
             matches.append(PrimitiveMemoryMatch(record, geometric_distance, penalty))
         matches.sort(key=lambda match: (match.distance, match.record.entry_id))
         return tuple(matches[: int(k)])
+
+    def _geometric_distance(
+        self, query: np.ndarray, stored: np.ndarray, entry_id: str
+    ) -> float:
+        if self.retrieval_metric == "roll_invariant":
+            return _roll_invariant_distances(query, [stored], self._roll_cache, [entry_id])[0]
+        return invariant_distance(query, stored)
 
     def save(self, path: str | Path) -> None:
         destination = Path(path)
         payload = {
             "schema_version": MEMORY_SCHEMA_VERSION,
             "use_default_initial_frames": self.use_default_initial_frames,
+            "retrieval_metric": self.retrieval_metric,
             "records": [record.to_dict() for record in self.records],
         }
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -285,7 +313,15 @@ class PrimitiveMemory:
         temporary.replace(destination)
 
     @classmethod
-    def load(cls, path: str | Path) -> PrimitiveMemory:
+    def load(
+        cls, path: str | Path, *, retrieval_metric: Optional[str] = None
+    ) -> PrimitiveMemory:
+        """Load a saved memory.
+
+        The ranking metric is restored from the file; memories saved before it
+        was persisted load with the legacy ``"l2"`` metric so their rankings
+        are reproduced exactly. Pass ``retrieval_metric`` to override.
+        """
         payload = json.loads(Path(path).read_text())
         if payload.get("schema_version") != MEMORY_SCHEMA_VERSION:
             raise PrimitiveContractError(
@@ -294,7 +330,12 @@ class PrimitiveMemory:
         # Memories saved before the encoding mode was persisted used default
         # (identity-axis) initial frames; keep later queries consistent with them.
         memory = cls(
-            use_default_initial_frames=bool(payload.get("use_default_initial_frames", True))
+            use_default_initial_frames=bool(payload.get("use_default_initial_frames", True)),
+            retrieval_metric=(
+                retrieval_metric
+                if retrieval_metric is not None
+                else payload.get("retrieval_metric", "l2")
+            ),
         )
         for item in payload.get("records", ()):
             record = PrimitiveMemoryRecord.from_dict(item)

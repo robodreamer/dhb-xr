@@ -69,7 +69,8 @@ def test_faiss_retrieve_code_path_is_used():
     """When use_faiss=True and index exists, retrieve() must query the index (not brute-force)."""
     from unittest.mock import MagicMock, patch
 
-    db = MotionDatabase(use_faiss=False)
+    # FAISS ranks by flat L2, so the index is only consulted for the l2 metric.
+    db = MotionDatabase(use_faiss=False, retrieval_metric="l2")
     n = 30
     seeds = [10, 20, 30]
     for i, s in enumerate(seeds):
