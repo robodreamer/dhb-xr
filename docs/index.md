@@ -179,6 +179,6 @@ optimization, database, tokenization, losses, and visualization modules.
 
 ## License
 
-MIT License.
+Apache License 2.0.
 
-**Copyright (c) 2026 Andy Park <andypark.purdue@gmail.com>**
+**Copyright 2026 Andy Park <andypark.purdue@gmail.com>**

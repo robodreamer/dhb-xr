@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Relicensed the project from MIT to Apache-2.0 going forward. Prior published
+  releases through `v0.6.0` remain MIT.
+
 ## [0.6.0] - 2026-12-12
 
 ### Migration / Behavior Changes

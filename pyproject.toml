@@ -4,7 +4,7 @@ version = "0.6.0"
 description = "DHB Extended Representations - SE(3) invariant trajectory encoding for robotics and VLA"
 readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT"
+license = "Apache-2.0"
 authors = [{ name = "Andy Park", email = "andypark.purdue@gmail.com" }]
 keywords = [
     "robotics",

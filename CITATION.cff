@@ -8,7 +8,7 @@ authors:
     email: andypark.purdue@gmail.com
 version: 0.6.0
 date-released: 2026-12-12
-license: MIT
+license: Apache-2.0
 repository-code: https://github.com/robodreamer/dhb-xr
 url: https://robodreamer.github.io/dhb-xr/
 abstract: >-
