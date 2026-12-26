@@ -1,5 +1,7 @@
 include README.md
 include CHANGELOG.md
+include LICENSE
+include CITATION.cff
 include pyproject.toml
 
 recursive-include src/dhb_xr *.py

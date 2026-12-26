@@ -9,6 +9,9 @@
 
 **Teach the motion once. Reuse it across coordinate frames.**
 
+Read the [project page](https://robodreamer.github.io/dhb-xr/paper/) for the
+manuscript, figures, and interactive demos.
+
 DHB-XR separates how a robot tool moves from where that motion was recorded.
 Use the same 6-DoF representation to encode and reconstruct trajectories,
 adapt endpoints, search motion data, and prepare frame-independent inputs for

@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: If you use DHB-XR, please cite it as below.
+title: "DHB-XR: SE(3) invariant trajectory encoding for robotics and VLA"
+type: software
+authors:
+  - family-names: Park
+    given-names: Andy
+    email: andypark.purdue@gmail.com
+version: 0.6.0
+date-released: 2026-12-12
+license: MIT
+repository-code: https://github.com/robodreamer/dhb-xr
+url: https://robodreamer.github.io/dhb-xr/
+abstract: >-
+  DHB Extended Representations provide SE(3)-invariant trajectory encoding
+  for robotics, vision-language-action models, and motion data management.
+keywords:
+  - robotics
+  - trajectory
+  - SE3
+  - invariants
+  - VLA
+  - imitation-learning

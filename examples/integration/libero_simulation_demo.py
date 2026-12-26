@@ -134,8 +134,10 @@ def run_libero_demo(task_id: int = 0, demo_id: int = 0, render: bool = False):
 
         if not dataset_dir.exists():
             print(f"Dataset not found at {dataset_dir}")
-            print("Download with:")
-            print("  wget -O libero_spatial.zip 'https://utexas.box.com/shared/static/04k94hyizn4huhbv5sz4ev9p2h1p6s7f.zip'")
+            print("Download with the official LIBERO Hugging Face source:")
+            print("  https://github.com/Lifelong-Robot-Learning/LIBERO")
+            print("  python benchmark_scripts/download_libero_datasets.py \\")
+            print("    --datasets libero_spatial --use-huggingface")
             return
 
         # Find first HDF5 file

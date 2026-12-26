@@ -16,7 +16,7 @@ This library implements the double-reflection (DHB-DR) and quaternion-relative (
 - **Trajectory adaptation**: Constrained optimization for retargeting demos to new start/goal poses
 - **GPU acceleration**: PyTorch batched operations and optional Cusadi for large-scale optimization
 - **VLA support**: VQ-VAE/RVQ tokenization for streaming action representation
-- **Motion database**: Similarity search, DTW alignment, and retrieval
+- **Motion database**: Similarity search, DTW alignment, and retrieval. Roll-invariant retrieval is the default; opt out with `retrieval_metric="l2"`
 - **Imitation learning**: Invariant-space and geodesic losses
 - **Noise-robust preprocessing** (0.6.0): Savitzky-Golay arc-length smoothing for DHB/DHB-TI encoding, plus SVD initial-frame estimation that keeps trajectory-relative encodings invariant when a path starts straight
 - **Curve bending and shooting** (0.6.0): endpoint-nullspace bending of DHB-DR invariants toward obstacle clearance, and invariant shooting within a single homotopy class
@@ -236,6 +236,8 @@ validation boundary.
 
 ## Documentation
 
+📄 **[Project page](https://robodreamer.github.io/dhb-xr/paper/)** - Manuscript, figures, and interactive demos
+
 📚 **[GitHub Pages](https://robodreamer.github.io/dhb-xr/)** - Complete API documentation with examples
 
 The documentation is built with MkDocs and can be deployed to GitHub Pages on pushes to `main`
@@ -393,10 +395,20 @@ for the comparison, research context, and current validation boundary.
 No simulation required - just load and process trajectory data:
 
 ```bash
-# 1. Download LIBERO-Spatial dataset (smallest, ~2.8GB compressed)
-mkdir -p ~/Projects/data/libero && cd ~/Projects/data/libero
-wget -O libero_spatial.zip "https://utexas.box.com/shared/static/04k94hyizn4huhbv5sz4ev9p2h1p6s7f.zip"
-unzip libero_spatial.zip
+# 1. Download LIBERO-Spatial from the official LIBERO project.
+#    The original Box zip links now return 404. Use the upstream Hugging Face
+#    source documented by LIBERO:
+#    https://github.com/Lifelong-Robot-Learning/LIBERO
+#    https://huggingface.co/datasets/yifengzhu-hf/LIBERO-datasets
+git clone https://github.com/Lifelong-Robot-Learning/LIBERO.git
+cd LIBERO
+pip install -e .
+pip install huggingface_hub
+python benchmark_scripts/download_libero_datasets.py \
+  --datasets libero_spatial \
+  --use-huggingface \
+  --download-dir ~/Projects/data/libero
+# HDF5 files land in ~/Projects/data/libero/libero_spatial
 
 # 2. Test DHB encoding (works with pixi environment)
 pixi run python examples/integration/test_libero_adapter.py
@@ -627,6 +639,10 @@ python -m dhb_xr.optimization.build_cusadi_decode --horizons 50 100 --dry-run
 - R. Soloperto, M. Saveriano, D. Lee, "A Bidirectional Invariant Representation of Motion for Gesture Recognition and Reproduction", *ICRA*, 2015.
 - W. Wang et al., "Computation of rotation minimizing frames", *ACM TOG*, 2008.
 
+## Citation
+
+If you use DHB-XR, please cite it using [`CITATION.cff`](CITATION.cff).
+
 ## License
 
-MIT
+MIT. See [`LICENSE`](LICENSE).

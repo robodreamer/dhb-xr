@@ -93,20 +93,29 @@ a comparison against an initial-frame relative-action policy.
 
 ### Dataset Download
 
-LIBERO provides four task suites. Start with LIBERO-Spatial (smallest):
+LIBERO provides four task suites. Start with LIBERO-Spatial (smallest).
+The original Box zip links now return 404. Download from the official LIBERO
+repository using its Hugging Face source:
+
+- LIBERO: [https://github.com/Lifelong-Robot-Learning/LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO)
+- Datasets: [https://huggingface.co/datasets/yifengzhu-hf/LIBERO-datasets](https://huggingface.co/datasets/yifengzhu-hf/LIBERO-datasets)
 
 ```bash
-# Create data directory
-mkdir -p ~/Projects/data/libero && cd ~/Projects/data/libero
+git clone https://github.com/Lifelong-Robot-Learning/LIBERO.git
+cd LIBERO
+pip install -e .
+pip install huggingface_hub
 
-# Download LIBERO-Spatial (10 tasks, ~6GB)
-wget -O libero_spatial.zip "https://utexas.box.com/shared/static/04k94hyizn4huhbv5sz4ev9p2h1p6s7f.zip"
-unzip libero_spatial.zip
+# Download LIBERO-Spatial (10 tasks)
+python benchmark_scripts/download_libero_datasets.py \
+  --datasets libero_spatial \
+  --use-huggingface \
+  --download-dir ~/Projects/data/libero
 
-# Other available datasets:
-# LIBERO-Object: https://utexas.box.com/shared/static/avkklgeq0e1dgzxz52x488whpu8mgspk.zip
-# LIBERO-Goal: https://utexas.box.com/shared/static/iv5e4dos8yy2b212pkzkpxu9wbdgjfeg.zip
-# LIBERO-100: https://utexas.box.com/shared/static/cv73j8zschq8auh9npzt876fdc1akvmk.zip
+# Other suites use the same script:
+#   --datasets libero_object
+#   --datasets libero_goal
+# LIBERO-100 is hosted on Hugging Face as libero_90 and libero_10.
 ```
 
 ### Using the LiberoAdapter

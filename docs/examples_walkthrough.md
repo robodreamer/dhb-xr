@@ -294,11 +294,21 @@ Located in `examples/integration/`, these scripts demonstrate DHB-XR with VLA be
 
 **What it does:** Tests the `LiberoAdapter` for loading LIBERO HDF5 datasets.
 
-**Prerequisites:** Download LIBERO-Spatial dataset:
+**Prerequisites:** Download LIBERO-Spatial from the official LIBERO project.
+The original Box zip links now return 404; use the upstream Hugging Face source:
+
+- LIBERO: [https://github.com/Lifelong-Robot-Learning/LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO)
+- Datasets: [https://huggingface.co/datasets/yifengzhu-hf/LIBERO-datasets](https://huggingface.co/datasets/yifengzhu-hf/LIBERO-datasets)
+
 ```bash
-mkdir -p ~/Projects/data/libero && cd ~/Projects/data/libero
-wget -O libero_spatial.zip "https://utexas.box.com/shared/static/04k94hyizn4huhbv5sz4ev9p2h1p6s7f.zip"
-unzip libero_spatial.zip
+git clone https://github.com/Lifelong-Robot-Learning/LIBERO.git
+cd LIBERO
+pip install -e .
+pip install huggingface_hub
+python benchmark_scripts/download_libero_datasets.py \
+  --datasets libero_spatial \
+  --use-huggingface \
+  --download-dir ~/Projects/data/libero
 ```
 
 **Run:**

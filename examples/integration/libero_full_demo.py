@@ -274,10 +274,12 @@ def run_dhb_only_demo():
 
     if not dataset_dir.exists():
         print(f"\nDataset not found at: {dataset_dir}")
-        print("\nDownload LIBERO-Spatial dataset:")
-        print("  mkdir -p ~/Projects/data/libero && cd ~/Projects/data/libero")
-        print("  wget -O libero_spatial.zip 'https://utexas.box.com/shared/static/04k94hyizn4huhbv5sz4ev9p2h1p6s7f.zip'")
-        print("  unzip libero_spatial.zip")
+        print("\nDownload LIBERO-Spatial from the official LIBERO project:")
+        print("  https://github.com/Lifelong-Robot-Learning/LIBERO")
+        print("  https://huggingface.co/datasets/yifengzhu-hf/LIBERO-datasets")
+        print("  python benchmark_scripts/download_libero_datasets.py \\")
+        print("    --datasets libero_spatial --use-huggingface \\")
+        print("    --download-dir ~/Projects/data/libero")
         return False
 
     # Find HDF5 files
