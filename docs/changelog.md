@@ -7,9 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-28
+
 ### Changed
 - Relicensed the project from MIT to Apache-2.0 going forward. Prior published
   releases through `v0.6.0` remain MIT.
+
+### Documentation
+- Added `CITATION.cff` and a README citation section so DHB-XR can be cited
+  from the repository metadata.
+- Linked the project page from the README and the documentation home.
+- Replaced expired LIBERO Box download URLs with the official LIBERO Hugging
+  Face dataset download path.
+- Documented that roll-invariant retrieval is the default for the motion
+  database.
+- Updated the project page with v0.6.0 formulation notes, an interactive
+  explainer, and the technical manuscript.
+
+### Development
+- Adopted factory-core CI gates for evidence bundles, shadow review, and
+  commit identity.
+- Re-pinned factory-core to v0.5.0 and added the CI parity table, delegated
+  merge rules, and the pull request Evidence Bundle template.
 
 ## [0.6.0] - 2026-12-12
 

@@ -40,7 +40,7 @@ Usage:
     # pixi run notebook
 """
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 _EXAMPLE_EXPORTS = {
     "run_frame_invariance": (".frame_invariance", "run_example"),
