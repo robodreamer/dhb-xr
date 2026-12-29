@@ -50,7 +50,8 @@ for the full extras matrix, CUDA decode build steps, and troubleshooting.
 curl -fsSL https://pixi.sh/install.sh | bash
 
 # Clone and setup
-cd dhb_xr
+git clone https://github.com/robodreamer/dhb-xr.git
+cd dhb-xr
 pixi install              # installs default env (dev tools, jupyter, casadi, examples, build tools)
 
 # Run tests
@@ -104,8 +105,8 @@ machine and publish those fields with any performance number.
 
 The `cuda` environment is Linux-specific and separate from the default solve
 group. It installs a maintained CUDA-enabled PyTorch wheel and keeps `nvcc` on
-a compatible host compiler for local CusADi library builds. The lock file is
-the authoritative dependency record; this README deliberately does not pin an
+a compatible host compiler for local CusADi library builds. CUDA dependency
+ranges are defined in `pyproject.toml`. This README deliberately does not pin an
 example output to one workstation.
 
 **Verification:**
@@ -569,7 +570,7 @@ for full documentation.
 ### Full test suite (pixi)
 
 ```bash
-cd dhb_xr
+cd dhb-xr
 pixi install
 pixi run test
 ```

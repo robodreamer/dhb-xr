@@ -5,7 +5,7 @@
 ```bash
 # Clone repository
 git clone https://github.com/robodreamer/dhb-xr.git
-cd dhb_xr
+cd dhb-xr
 
 # Install in development mode with all dependencies
 pip install -e ".[dev,all]"
