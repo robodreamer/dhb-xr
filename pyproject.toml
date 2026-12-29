@@ -24,8 +24,8 @@ classifiers = [
 ]
 
 dependencies = [
-    "numpy>=1.26.0",
-    "scipy>=1.11.4",
+    "numpy>=1.22.0",
+    "scipy>=1.10.0",
     "matplotlib>=3.5",
     "scikit-learn>=1.5.0",
 ]
@@ -104,8 +104,8 @@ platforms = ["linux-64", "osx-arm64", "osx-64"]
 
 [tool.pixi.dependencies]
 python = "3.10.*"
-numpy = ">=1.26.0"
-scipy = ">=1.11.4"
+numpy = ">=1.22.0"
+scipy = ">=1.10.0"
 matplotlib = ">=3.5"
 h5py = ">=3.15.1,<4"
 
@@ -159,8 +159,9 @@ gxx_linux-64 = ">=13,<14"
 
 [tool.pixi.feature.cuda.target.linux-64.pypi-dependencies]
 # The final official Conda PyTorch build (2.5.1/cu124) cannot execute kernels
-# on Blackwell. Use the maintained cu128 wheel index for CUDA-capable installs.
-torch = { version = ">=2.7", index = "https://download.pytorch.org/whl/cu128" }
+# on Blackwell. The cu128 index stops at torch 2.11.0, which OSV still flags.
+# cu129 publishes torch 2.13.0 with Blackwell kernels, matching the extras floor.
+torch = { version = ">=2.13.0", index = "https://download.pytorch.org/whl/cu129" }
 
 [tool.pixi.feature.optimization.dependencies]
 casadi = ">=3.5"
