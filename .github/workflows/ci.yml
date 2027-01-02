@@ -26,7 +26,13 @@ jobs:
         uses: prefix-dev/setup-pixi@v0
 
       - name: Run test suite
-        run: pixi run pytest -q
+        run: pixi run pytest -q --timeout=120
+
+      - name: Compile every examples/ Python file
+        run: pixi run compile-examples
+
+      - name: Smoke-run fast CPU examples
+        run: pixi run smoke-examples
 
       - name: Build documentation strictly
         run: pixi run mkdocs build --strict

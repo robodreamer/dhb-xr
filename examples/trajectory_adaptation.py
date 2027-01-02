@@ -14,8 +14,8 @@ This is the foundation for robust trajectory execution under pose perturbations.
 """
 
 import numpy as np
-from dhb_xr.optimization.casadi_solver import generate_trajectory
 from dhb_xr.core.types import DHBMethod
+from dhb_xr.optimization.casadi_solver import generate_trajectory
 
 
 def run_example():
@@ -37,18 +37,19 @@ def run_example():
     pose_init = {"position": positions[0].copy(), "quaternion": quaternions[0].copy()}
     pose_goal = {
         "position": positions[-1].copy() + np.array([0.1, 0.1, 0.0]),
-        "quaternion": quaternions[-1].copy()
+        "quaternion": quaternions[-1].copy(),
     }
 
-    print("
-New goal (offset by [0.1, 0.1, 0]):"
+    print("\nNew goal (offset by [0.1, 0.1, 0]):")
     print(f"Target goal: {pose_goal['position']}")
 
     # Adapt trajectory
     print("\nAdapting trajectory...")
     result = generate_trajectory(
-        positions, quaternions,
-        pose_init, pose_goal,
+        positions,
+        quaternions,
+        pose_init,
+        pose_goal,
         traj_length=30,
         smoothing=False,
         dhb_method=DHBMethod.DOUBLE_REFLECTION,
@@ -63,10 +64,9 @@ New goal (offset by [0.1, 0.1, 0]):"
     start_error = np.linalg.norm(adapted_positions[0] - pose_init["position"])
     goal_error = np.linalg.norm(adapted_positions[-1] - pose_goal["position"])
 
-    print("
-Boundary condition errors:")
-    print(".2e")
-    print(".2e")
+    print("\nBoundary condition errors:")
+    print(f"Start error: {start_error:.2e}")
+    print(f"Goal error:  {goal_error:.2e}")
 
     if start_error < 1e-10 and goal_error < 1e-10:
         print("✅ Perfect boundary condition satisfaction")

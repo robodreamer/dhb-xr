@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Restored broken f-strings and unterminated string literals in
+  `examples/trajectory_adaptation.py` and `examples/gpu_batch_optimization.py`
+  that raised `SyntaxError` on import (including the v0.6.1 PyPI examples).
+
+### Changed
+- Pin CasADi to `>=3.5,<3.8` across optional extras and pixi environments.
+  FATROP tests pass on CasADi 3.7.2, but CasADi 3.8.2 can fail or hang in the
+  FATROP path.
+
+### Development
+- CI now runs `python -m compileall` on every file under `examples/` and a fast
+  CPU smoke run of `trajectory_adaptation`, `gpu_batch_optimization`,
+  `basic_encoding`, and `frame_invariance`.
+- Add `pytest-timeout` with a 120s per-test timeout so FATROP/CasADi hangs fail
+  instead of blocking the runner.
+
 ## [0.6.1] - 2026-12-28
 
 ### Changed

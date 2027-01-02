@@ -35,7 +35,9 @@ Work enters as an issue labeled `factory`, using `.github/ISSUE_TEMPLATE/factory
 ## Quick commands
 
 ```bash
-pixi run pytest -q
+pixi run pytest -q --timeout=120
+pixi run compile-examples
+pixi run smoke-examples
 pixi run mkdocs build --strict
 pixi run validate-release
 ```
@@ -48,7 +50,9 @@ A green CI run proves only the gates that run in CI. Every gate this repository 
 
 | Gate | Command | Runs locally | Runs in CI | Why local-only |
 | --- | --- | --- | --- | --- |
-| Unit tests (default environment) | `pixi run pytest -q` | yes | yes | n/a |
+| Unit tests (default environment) | `pixi run pytest -q --timeout=120` | yes | yes | n/a |
+| Examples compile | `pixi run compile-examples` | yes | yes | n/a |
+| Examples CPU smoke | `pixi run smoke-examples` | yes | yes | n/a |
 | Strict docs build | `pixi run mkdocs build --strict` | yes | yes | n/a |
 | Release metadata | `pixi run validate-release` | yes | yes | n/a |
 | Distribution build and check | `pixi run python -m build` then `pixi run python -m twine check dist/*` | yes | yes | n/a |
@@ -56,7 +60,7 @@ A green CI run proves only the gates that run in CI. Every gate this repository 
 | Format check | `pixi run ruff format --check src/ tests/` | yes | no | Same as lint: no CI job, and main does not pass it today |
 | Type check | `pixi run typecheck` (`mypy src/dhb_xr`) | yes | no | Same as lint: no CI job, and main does not pass it today |
 | Pre-commit hooks | `pixi run pre-commit run --files <changed files>` | yes | no | Hooks run on a developer machine at commit time; no CI job (the ruff hooks overlap the lint and format rows) |
-| FATROP and rockit tests | `pixi run -e full pytest tests/test_fatrop_*.py tests/test_relational_fatrop.py` | yes | no | Needs the `full` or `fatrop` environment (CasADi with libfatrop, rockit); CI installs only the default environment. A job on that environment would move it to CI |
+| FATROP and rockit tests | `pixi run -e full test-fatrop` (`pytest` with `--timeout=120`) | yes | no | Needs the `full` or `fatrop` environment (CasADi with libfatrop, rockit); CI installs only the default environment. A job on that environment would move it to CI. CasADi is pinned `<3.8` because 3.8.2 can fail or hang |
 | C++ extension tests | `pixi run build-cpp` then `pixi run pytest tests/test_cpp.py` | yes | no | Skipped in CI because the extension is not built there; needs a CMake toolchain. A build step in CI would move it |
 | GPU and CUDA backends | `pixi run -e cuda pytest tests/` | yes | no | Needs an NVIDIA GPU, which hosted runners do not have; run on a GPU machine before changing those backends |
 

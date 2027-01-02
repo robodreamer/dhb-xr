@@ -38,57 +38,51 @@ def run_example():
 
     # Define two different start/goal pairs for batch optimization
     init_poses = [
-        {
-            "position": demo_positions[0].copy(),
-            "quaternion": demo_quaternions[0].copy()
-        },
+        {"position": demo_positions[0].copy(), "quaternion": demo_quaternions[0].copy()},
         {
             "position": demo_positions[0].copy() + np.array([0.05, 0, 0]),
-            "quaternion": demo_quaternions[0].copy()
+            "quaternion": demo_quaternions[0].copy(),
         },
     ]
     goal_poses = [
-        {
-            "position": demo_positions[-1].copy(),
-            "quaternion": demo_quaternions[-1].copy()
-        },
+        {"position": demo_positions[-1].copy(), "quaternion": demo_quaternions[-1].copy()},
         {
             "position": demo_positions[-1].copy() + np.array([0.1, 0.05, 0]),
-            "quaternion": demo_quaternions[-1].copy()
+            "quaternion": demo_quaternions[-1].copy(),
         },
     ]
 
-    print("
-Batch optimization setup:")
+    print("\nBatch optimization setup:")
     print(f"Trajectory 0: {init_poses[0]['position']} → {goal_poses[0]['position']}")
     print(f"Trajectory 1: {init_poses[1]['position']} → {goal_poses[1]['position']}")
 
-    # Run batched optimization
-    print("\nRunning batched optimization...")
+    # Run batched optimization (CPU fallback; set device="cuda" when a GPU is available)
+    print("\nRunning batched optimization on CPU...")
     optimizer = BatchedTrajectoryOptimizer(device="cpu", dhb_method="double_reflection")
     adapted_pos, adapted_quat = optimizer.optimize(
-        demo_positions, demo_quaternions,
-        init_poses, goal_poses,
+        demo_positions,
+        demo_quaternions,
+        init_poses,
+        goal_poses,
         num_steps=20,
         lr=1e-2,
     )
 
-    print(f"✅ Optimization complete")
+    print("✅ Optimization complete")
     print(f"Adapted positions shape: {adapted_pos.shape}")
     print(f"Adapted quaternions shape: {adapted_quat.shape}")
 
-    print("
-Results:")
+    print("\nResults:")
     for i in range(len(init_poses)):
         start_pos = adapted_pos[i, 0]
         goal_pos = adapted_pos[i, -1]
-        target_goal = goal_poses[i]['position']
+        target_goal = goal_poses[i]["position"]
 
         goal_error = np.linalg.norm(goal_pos - target_goal)
         print(f"Trajectory {i}:")
         print(f"  Start: {start_pos}")
         print(f"  Goal:  {goal_pos}")
-        print(".2e")
+        print(f"  Goal error: {goal_error:.2e}")
 
     return adapted_pos, adapted_quat
 

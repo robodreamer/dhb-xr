@@ -31,15 +31,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-optimization = ["casadi>=3.5", "spatial-casadi>=1.0"]
-fatrop = ["casadi>=3.5", "rockit-meco>=0.1"]
+optimization = ["casadi>=3.5,<3.8", "spatial-casadi>=1.0"]
+fatrop = ["casadi>=3.5,<3.8", "rockit-meco>=0.1"]
 gpu = ["torch>=2.13.0"]
-cusadi = ["casadi>=3.5", "torch>=2.13.0"]
+cusadi = ["casadi>=3.5,<3.8", "torch>=2.13.0"]
 tokenization = ["torch>=2.13.0", "einops>=0.6"]
 database = ["faiss-cpu>=1.7"]
 examples = ["jupyter>=1.0", "ipykernel>=6.0", "notebook>=6.0"]
 all = [
-    "casadi>=3.5",
+    "casadi>=3.5,<3.8",
     "spatial-casadi>=1.0",
     "rockit-meco>=0.1",
     "torch>=2.13.0",
@@ -52,6 +52,7 @@ all = [
 dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
+    "pytest-timeout>=2.3.0",
     "ruff>=0.1.0",
     "mypy>=1.0",
     "pre-commit>=3.0",
@@ -84,6 +85,9 @@ dhb_xr = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# Cap hangs from CasADi/FATROP solver regressions (seen on CasADi 3.8.x).
+timeout = 120
+timeout_method = "thread"
 
 [tool.ruff]
 line-length = 100
@@ -130,8 +134,9 @@ pymdown-extensions = ">=10.0"
 nanobind = ">=2.0"
 jupyter = ">=1.0"
 ipykernel = ">=6.0"
-casadi = ">=3.5"
+casadi = ">=3.5,<3.8"
 pip = ">=23.0"
+pytest-timeout = ">=2.3.0"
 
 [tool.pixi.feature.docs.dependencies]
 mkdocs = ">=1.5"
@@ -164,10 +169,10 @@ gxx_linux-64 = ">=13,<14"
 torch = { version = ">=2.13.0", index = "https://download.pytorch.org/whl/cu129" }
 
 [tool.pixi.feature.optimization.dependencies]
-casadi = ">=3.5"
+casadi = ">=3.5,<3.8"
 
 [tool.pixi.feature.fatrop.dependencies]
-casadi = ">=3.5"
+casadi = ">=3.5,<3.8"
 
 [tool.pixi.feature.fatrop.pypi-dependencies]
 # Rockit formulates the structured OCP; CasADi provides the native FATROP
@@ -183,9 +188,12 @@ cuda = { features = ["dev", "cuda", "optimization", "fatrop"], solve-group = "cu
 full = { features = ["dev", "gpu", "optimization", "fatrop"], solve-group = "full" }
 
 [tool.pixi.tasks]
-test = "pytest tests/ -v"
-test-casadi = "pytest tests/test_casadi_solver.py tests/test_cusadi.py -v"
-test-cov = "pytest tests/ -v --cov=src/dhb_xr --cov-report=html"
+test = "pytest tests/ -v --timeout=120"
+test-casadi = "pytest tests/test_casadi_solver.py tests/test_cusadi.py -v --timeout=120"
+test-cov = "pytest tests/ -v --timeout=120 --cov=src/dhb_xr --cov-report=html"
+test-fatrop = "pytest tests/test_fatrop_*.py tests/test_relational_fatrop.py -v --timeout=120"
+compile-examples = "python -m compileall -q examples"
+smoke-examples = "PYTHONPATH=src python examples/trajectory_adaptation.py && PYTHONPATH=src python examples/gpu_batch_optimization.py && PYTHONPATH=src python examples/basic_encoding.py && PYTHONPATH=src python examples/frame_invariance.py"
 lint = "ruff check src/ tests/"
 format = "ruff format src/ tests/"
 typecheck = "mypy src/dhb_xr"
