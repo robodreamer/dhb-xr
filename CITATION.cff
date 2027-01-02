@@ -6,8 +6,8 @@ authors:
   - family-names: Park
     given-names: Andy
     email: andypark.purdue@gmail.com
-version: 0.6.1
-date-released: 2026-12-28
+version: 0.6.2
+date-released: 2027-01-02
 license: Apache-2.0
 repository-code: https://github.com/robodreamer/dhb-xr
 url: https://robodreamer.github.io/dhb-xr/

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2027-01-02
+
 ### Fixed
 - Restored broken f-strings and unterminated string literals in
   `examples/trajectory_adaptation.py` and `examples/gpu_batch_optimization.py`
